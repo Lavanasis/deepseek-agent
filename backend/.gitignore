@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.py[cod]
+.env
+.pytest_cache/
+.ruff_cache/
+
+# pip 安装残留（临时目录/临时文件）
+tmp*
+pip-*
