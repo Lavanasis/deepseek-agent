@@ -7,3 +7,6 @@
 .idea/
 .DS_Store
 Thumbs.db
+
+# Windows 下载来源标记
+*Zone.Identifier
