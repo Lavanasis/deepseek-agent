@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { PageHeader } from "@/components/layout/page-header";
 import { EmptyState } from "@/components/shared/empty-state";
-import { ArticleForm } from "@/features/admin-knowledge/article-form";
+import { ArticleForm } from "@/features/admin/knowledge/article-form";
 import { mockArticles } from "@/mocks/data";
 
 export const metadata: Metadata = {

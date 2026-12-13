@@ -1,3 +1,5 @@
+"""会话业务规则：归属校验、标题规范化与分页边界。"""
+
 from app.core.config import Settings
 from app.core.errors import AppError, ErrorCode
 from app.repositories.conversations import Conversation, ConversationRepository
@@ -32,7 +34,7 @@ class ConversationService:
     def get(self, user_id: str, conversation_id: str) -> Conversation:
         conversation = self._conversations.get_for_user(conversation_id, user_id)
         if conversation is None:
-            raise AppError(404, ErrorCode.CONVERSATION_NOT_FOUND, "会话不存在")
+            raise AppError(404, ErrorCode.RESOURCE_NOT_FOUND, "会话不存在")
         return conversation
 
     def create(self, user_id: str, title: str | None) -> Conversation:
@@ -41,20 +43,20 @@ class ConversationService:
         else:
             normalized = title.strip()
             if not normalized:
-                raise AppError(422, ErrorCode.VALIDATION_ERROR, "标题不能为空")
+                raise AppError(422, ErrorCode.INVALID_TITLE, "标题不能为空")
         return self._conversations.create(user_id=user_id, title=normalized[:60])
 
     def rename(self, user_id: str, conversation_id: str, title: str) -> Conversation:
         normalized = title.strip()
         if not normalized:
-            raise AppError(422, ErrorCode.VALIDATION_ERROR, "标题不能为空")
+            raise AppError(422, ErrorCode.INVALID_TITLE, "标题不能为空")
         conversation = self._conversations.rename(
             conversation_id, user_id, normalized[:60]
         )
         if conversation is None:
-            raise AppError(404, ErrorCode.CONVERSATION_NOT_FOUND, "会话不存在")
+            raise AppError(404, ErrorCode.RESOURCE_NOT_FOUND, "会话不存在")
         return conversation
 
     def delete(self, user_id: str, conversation_id: str) -> None:
         if not self._conversations.delete(conversation_id, user_id):
-            raise AppError(404, ErrorCode.CONVERSATION_NOT_FOUND, "会话不存在")
+            raise AppError(404, ErrorCode.RESOURCE_NOT_FOUND, "会话不存在")

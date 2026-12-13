@@ -1,6 +1,10 @@
+"""进程内滑动窗口限流器，以及超限时统一抛出 429 的辅助函数。"""
+
 from collections import deque
 from threading import Lock
 from time import monotonic
+
+from app.core.errors import AppError, ErrorCode
 
 
 class InMemoryRateLimiter:
@@ -36,3 +40,21 @@ class InMemoryRateLimiter:
         ]
         for key in stale:
             self._events.pop(key, None)
+
+
+def enforce_rate_limit(
+    limiter: InMemoryRateLimiter,
+    key: str,
+    *,
+    limit: int,
+    window_seconds: int,
+) -> None:
+    """超限时抛出统一的 429 业务异常。"""
+    retry_after = limiter.hit(key, limit=limit, window_seconds=window_seconds)
+    if retry_after is not None:
+        raise AppError(
+            429,
+            ErrorCode.RATE_LIMITED,
+            "操作过于频繁，请稍后再试",
+            headers={"Retry-After": str(retry_after)},
+        )

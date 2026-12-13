@@ -1,20 +1,23 @@
+"""依赖装配：把配置、仓储实现和服务对象组装成 FastAPI 依赖，供路由注入。"""
+
 from functools import lru_cache
 
 from fastapi import Depends
 from sqlmodel import Session
 
 from app.core.config import Settings, get_settings
+from app.core.idempotency import IdempotencyRegistry
 from app.core.rate_limit import InMemoryRateLimiter
 from app.core.sessions import SessionManager
 from app.db.session import get_db_session
 from app.repositories.chat_runs import ChatRunRepository
 from app.repositories.conversations import ConversationRepository
 from app.repositories.messages import MessageRepository
-from app.repositories.postgres_chat_runs import PostgresChatRunRepository
-from app.repositories.postgres_conversations import PostgresConversationRepository
-from app.repositories.postgres_messages import PostgresMessageRepository
-from app.repositories.postgres_sessions import PostgresSessionStore
-from app.repositories.postgres_users import PostgresUserRepository
+from app.repositories.postgres.chat_runs import PostgresChatRunRepository
+from app.repositories.postgres.conversations import PostgresConversationRepository
+from app.repositories.postgres.messages import PostgresMessageRepository
+from app.repositories.postgres.sessions import PostgresSessionStore
+from app.repositories.postgres.users import PostgresUserRepository
 from app.repositories.sessions import SessionStore
 from app.repositories.users import UserRepository
 from app.services.cancel_registry import CancelRegistry, ConcurrencyGuard
@@ -82,6 +85,12 @@ def get_cancel_registry() -> CancelRegistry:
 
 
 @lru_cache
+def get_idempotency_registry() -> IdempotencyRegistry:
+    """幂等键映射需要跨请求共享，必须是进程级单例。"""
+    return IdempotencyRegistry()
+
+
+@lru_cache
 def get_concurrency_guard() -> ConcurrencyGuard:
     return ConcurrencyGuard()
 
@@ -107,4 +116,3 @@ def get_chat_service(
     guard: ConcurrencyGuard = Depends(get_concurrency_guard),
 ) -> ChatService:
     return ChatService(settings, client, registry, guard)
-

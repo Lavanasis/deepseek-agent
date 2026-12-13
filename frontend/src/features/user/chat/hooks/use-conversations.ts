@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import { listMessages } from "@/api/user/chat";
@@ -21,8 +21,8 @@ export function useConversationList() {
     setLoading(true);
     setError(null);
     try {
-      const data = await listConversations({ limit: 50 });
-      useChatStore.getState().replaceConversations(data.items);
+      const page = await listConversations({ limit: 50 });
+      useChatStore.getState().replaceConversations(page.data);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "会话列表加载失败");
     } finally {
@@ -63,17 +63,16 @@ export function useConversationMessages(conversationId: string | null) {
   const [error, setError] = useState<string | null>(null);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
-  const loadedRef = useRef<string | null>(null);
 
   const fetchFirstPage = useCallback(async () => {
     if (!conversationId) return;
     setLoading(true);
     setError(null);
     try {
-      const data = await listMessages(conversationId, { limit: 30 });
-      useChatStore.getState().replaceMessages(conversationId, data.items);
-      cursorCache.set(conversationId, data.nextCursor);
-      setNextCursor(data.nextCursor);
+      const page = await listMessages(conversationId, { limit: 30 });
+      useChatStore.getState().mergeMessages(conversationId, page.data);
+      cursorCache.set(conversationId, page.meta.nextCursor);
+      setNextCursor(page.meta.nextCursor);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "历史消息加载失败");
     } finally {
@@ -83,42 +82,70 @@ export function useConversationMessages(conversationId: string | null) {
 
   useEffect(() => {
     if (!conversationId) {
-      loadedRef.current = null;
+      setLoading(false);
       setNextCursor(null);
       return;
     }
 
     useChatStore.getState().setActiveConversation(conversationId);
-    if (loadedRef.current === conversationId) return;
-    loadedRef.current = conversationId;
 
-    // 已有缓存（含刚创建的乐观消息）时不再覆盖，避免打断正在流式生成的消息
-    if (useChatStore.getState().messagesByConversation.has(conversationId)) {
+    const state = useChatStore.getState();
+    const cached = state.messagesByConversation.get(conversationId);
+    const hasCache = Boolean(cached && cached.size > 0);
+
+    if (hasCache && cached) {
+      // 已有缓存直接渲染，绝不能再停在骨架屏
+      setLoading(false);
+      setError(null);
       setNextCursor(cursorCache.get(conversationId) ?? null);
+
+      const streamingLocally = Array.from(state.streamSessions.values()).some(
+        (session) => session.conversationId === conversationId
+      );
+      const hasLocalPending = Array.from(cached.keys()).some((id) =>
+        id.startsWith("local_")
+      );
+      const hasUnsettled = Array.from(cached.values()).some(
+        (item) =>
+          item.role === "assistant" &&
+          (item.status === "pending" || item.status === "generating")
+      );
+
+      // 离开页面期间检测/生成可能已在后台收敛，回填终态避免一直停在「思考中」
+      if (!streamingLocally && !hasLocalPending && hasUnsettled) {
+        listMessages(conversationId, { limit: 30 })
+          .then((page) => {
+            useChatStore.getState().mergeMessages(conversationId, page.data);
+            cursorCache.set(conversationId, page.meta.nextCursor);
+          })
+          .catch(() => {
+            // 终态回填失败时保持现有缓存
+          });
+      }
       return;
     }
 
-    let cancelled = false;
+    // 无缓存时拉取首屏。请求不随卸载取消，避免 StrictMode 二次挂载丢失数据
+    let active = true;
     setLoading(true);
     setError(null);
 
     listMessages(conversationId, { limit: 30 })
-      .then((data) => {
-        if (cancelled) return;
-        useChatStore.getState().replaceMessages(conversationId, data.items);
-        cursorCache.set(conversationId, data.nextCursor);
-        setNextCursor(data.nextCursor);
+      .then((page) => {
+        useChatStore.getState().mergeMessages(conversationId, page.data);
+        cursorCache.set(conversationId, page.meta.nextCursor);
+        if (active) setNextCursor(page.meta.nextCursor);
       })
       .catch((cause) => {
-        if (cancelled) return;
+        if (!active) return;
         setError(cause instanceof Error ? cause.message : "历史消息加载失败");
       })
       .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (active) setLoading(false);
       });
 
     return () => {
-      cancelled = true;
+      active = false;
     };
   }, [conversationId]);
 
@@ -126,13 +153,13 @@ export function useConversationMessages(conversationId: string | null) {
     if (!conversationId || !nextCursor || loadingMore) return;
     setLoadingMore(true);
     try {
-      const data = await listMessages(conversationId, {
+      const page = await listMessages(conversationId, {
         cursor: nextCursor,
         limit: 30,
       });
-      useChatStore.getState().mergeMessages(conversationId, data.items);
-      cursorCache.set(conversationId, data.nextCursor);
-      setNextCursor(data.nextCursor);
+      useChatStore.getState().mergeMessages(conversationId, page.data);
+      cursorCache.set(conversationId, page.meta.nextCursor);
+      setNextCursor(page.meta.nextCursor);
     } catch {
       // 加载更早历史失败时保持当前内容，不打断阅读
     } finally {

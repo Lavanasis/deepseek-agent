@@ -1,10 +1,11 @@
 """启动时补齐演示账号；表中已存在同名用户则跳过，可重复执行。"""
+
 from sqlmodel import Session
 
 from app.core.config import get_settings
 from app.core.security import hash_password
 from app.db.session import get_engine
-from app.repositories.postgres_users import PostgresUserRepository
+from app.repositories.postgres.users import PostgresUserRepository
 from app.repositories.users import Role
 
 

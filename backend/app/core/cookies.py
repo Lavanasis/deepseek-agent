@@ -1,3 +1,5 @@
+"""会话 Cookie 的写入与清除：统一 HttpOnly / SameSite / Secure 等属性。"""
+
 from fastapi import Response
 
 from app.core.config import Settings

@@ -1,3 +1,5 @@
+"""会话列表/详情/创建/重命名的请求与响应模型。"""
+
 from datetime import datetime
 
 from pydantic import Field, field_validator
@@ -9,6 +11,7 @@ class ConversationOut(CamelModel):
     id: str
     title: str
     message_count: int
+    case_id: str | None = None
     created_at: datetime
     updated_at: datetime
 

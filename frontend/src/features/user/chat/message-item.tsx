@@ -1,7 +1,17 @@
 "use client";
 
-import { AlertCircle, CircleSlash, RotateCcw, ScanFace, Square } from "lucide-react";
+import Image from "next/image";
+import Link from "next/link";
+import {
+  AlertCircle,
+  CircleSlash,
+  FileText,
+  RotateCcw,
+  ScanFace,
+  Square,
+} from "lucide-react";
 
+import { mediaContentUrl } from "@/api/user/media";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Markdown } from "@/components/shared/markdown";
@@ -21,9 +31,9 @@ function ThinkingDots() {
     <span className="flex items-center gap-1 text-muted-foreground">
       正在思考
       <span className="inline-flex gap-0.5">
-        <span className="size-1 animate-bounce rounded-full bg-muted-foreground [animation-delay:-0.2s]" />
-        <span className="size-1 animate-bounce rounded-full bg-muted-foreground [animation-delay:-0.1s]" />
-        <span className="size-1 animate-bounce rounded-full bg-muted-foreground" />
+        <span className="size-1 animate-bounce rounded-full bg-muted-foreground [animation-delay:-0.2s] motion-reduce:animate-none" />
+        <span className="size-1 animate-bounce rounded-full bg-muted-foreground [animation-delay:-0.1s] motion-reduce:animate-none" />
+        <span className="size-1 animate-bounce rounded-full bg-muted-foreground motion-reduce:animate-none" />
       </span>
     </span>
   );
@@ -45,7 +55,7 @@ function AssistantContent({
   message: Message;
   onRetry?: () => void;
 }) {
-  const retryable = Boolean(onRetry);
+  const retryable = Boolean(onRetry) && !message.caseId;
 
   if (message.status === "pending") {
     return (
@@ -59,7 +69,7 @@ function AssistantContent({
     return (
       <div className="whitespace-pre-wrap break-words">
         {message.content || <ThinkingDots />}
-        <span className="ml-0.5 inline-block h-4 w-0.5 translate-y-0.5 animate-pulse bg-primary" />
+        <span className="ml-0.5 inline-block h-4 w-0.5 translate-y-0.5 animate-pulse bg-primary motion-reduce:animate-none" />
       </div>
     );
   }
@@ -100,7 +110,7 @@ function AssistantContent({
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
           <span className="flex items-center gap-1.5">
             <CircleSlash className="size-3.5" />
-            生成已中断，可重试
+            {retryable ? "生成已中断，可重试" : "检测已中断，请重新发起"}
           </span>
           {retryable && <RetryButton onClick={onRetry!} label="重试" />}
         </div>
@@ -108,6 +118,15 @@ function AssistantContent({
 
       {message.status === "completed" && message.finishReason === "length" && (
         <p className="text-xs text-muted-foreground">回答被截断，可以继续追问。</p>
+      )}
+
+      {message.caseId && message.status === "completed" && (
+        <Button asChild variant="outline" size="sm" className="w-fit gap-1.5">
+          <Link href={`/user/cases/${message.caseId}`}>
+            <FileText className="size-3.5" />
+            查看报告
+          </Link>
+        </Button>
       )}
     </div>
   );
@@ -121,6 +140,10 @@ export function MessageItem({
   onRetry?: () => void;
 }) {
   const isUser = message.role === "user";
+  // 上传中先用本地预览地址占位，上传成功后切换为服务端媒体地址
+  const imageSrc = message.mediaId
+    ? mediaContentUrl(message.mediaId)
+    : message.mediaPreviewUrl ?? null;
 
   return (
     <div
@@ -153,7 +176,23 @@ export function MessageItem({
           aria-live={message.role === "assistant" ? "polite" : undefined}
         >
           {isUser ? (
-            <p className="whitespace-pre-wrap break-words">{message.content}</p>
+            <div className="space-y-2">
+              {imageSrc && (
+                <Image
+                  src={imageSrc}
+                  alt="上传图片"
+                  width={240}
+                  height={180}
+                  unoptimized
+                  className="h-auto max-h-48 w-60 max-w-full rounded-lg object-contain"
+                />
+              )}
+              {message.content && (
+                <p className="whitespace-pre-wrap break-words">
+                  {message.content}
+                </p>
+              )}
+            </div>
           ) : (
             <AssistantContent message={message} onRetry={onRetry} />
           )}

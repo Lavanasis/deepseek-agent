@@ -8,3 +8,20 @@ __pycache__/
 # pip 安装残留（临时目录/临时文件）
 tmp*
 pip-*
+~*
+*.log
+*.err
+
+# 项目内临时目录（sitecustomize.py 会把 tempfile 重定向到这里）
+/.tmp/
+
+# 媒体文件与分析产物：本地保留，不提交二进制
+/data/
+
+# 构建/检查产物
+build/
+dist/
+*.egg-info/
+.mypy_cache/
+.coverage
+htmlcov/

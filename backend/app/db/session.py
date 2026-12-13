@@ -1,4 +1,5 @@
 """负责如何连接 PostgreSQL 数据库。"""
+
 from collections.abc import Iterator
 from contextlib import contextmanager
 from functools import lru_cache

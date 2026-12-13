@@ -37,18 +37,25 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { useSession } from "@/features/auth/session-context";
-import { useConversationList } from "@/features/user/chat/hooks/use-conversations";
+import type { useConversationList } from "@/features/user/chat/hooks/use-conversations";
 import { useChatStore } from "@/stores/chat-store";
 import { cn, formatRelativeTime } from "@/lib/utils";
 
-export function ConversationSidebar({ onNavigate }: { onNavigate?: () => void }) {
+type ConversationListState = ReturnType<typeof useConversationList>;
+
+export function ConversationSidebar({
+  onNavigate,
+  list,
+}: {
+  onNavigate?: () => void;
+  list: ConversationListState;
+}) {
   const pathname = usePathname();
   const router = useRouter();
   const { user } = useSession();
   const activeId = useChatStore((state) => state.activeConversationId);
   const setActiveConversation = useChatStore((state) => state.setActiveConversation);
-  const { conversations, loading, error, reload, rename, remove } =
-    useConversationList();
+  const { conversations, loading, error, reload, rename, remove } = list;
   const [keyword, setKeyword] = useState("");
   const [renaming, setRenaming] = useState<{ id: string; title: string } | null>(
     null
@@ -195,9 +202,19 @@ export function ConversationSidebar({ onNavigate }: { onNavigate?: () => void })
                       )}
                     />
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-medium">
-                        {conversation.title}
-                      </p>
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <p className="truncate text-sm font-medium">
+                          {conversation.title}
+                        </p>
+                        {conversation.caseId && (
+                          <Badge
+                            variant="secondary"
+                            className="shrink-0 px-1.5 py-0 text-[10px]"
+                          >
+                            检测
+                          </Badge>
+                        )}
+                      </div>
                       <p className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
                         <span>{formatRelativeTime(conversation.updatedAt)}</span>
                         <span>·</span>
@@ -304,7 +321,7 @@ export function ConversationSidebar({ onNavigate }: { onNavigate?: () => void })
           <AlertDialogHeader>
             <AlertDialogTitle>删除会话</AlertDialogTitle>
             <AlertDialogDescription>
-              将永久删除「{deleting?.title}」及其全部消息，该操作不可恢复。
+              将永久删除「{deleting?.title}」及其全部消息与检测记录，该操作不可恢复。
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

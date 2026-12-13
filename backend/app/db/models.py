@@ -1,13 +1,21 @@
 """定义表结构，对应 PostgreSQL 数据库中的表。"""
+
 from datetime import datetime, timezone
 
 from sqlalchemy import CHAR, DateTime, Index, Text, text
-from sqlalchemy.dialects.postgresql import INET
+from sqlalchemy.dialects.postgresql import INET, JSONB
 from sqlmodel import Field, SQLModel
 
 
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def to_utc(value: datetime) -> datetime:
+    """统一把数据库取出的时间补成 UTC 时区。"""
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
 
 
 class UserTable(SQLModel, table=True):
@@ -112,6 +120,7 @@ class MessageTable(SQLModel, table=True):
         Index("idx_messages_conversation_created", "conversation_id", "created_at"),
         Index("idx_messages_user", "user_id"),
         Index("idx_messages_status_updated", "status", "updated_at"),
+        Index("idx_messages_case", "case_id"),
         Index(
             "uq_messages_client",
             "conversation_id",
@@ -146,6 +155,21 @@ class MessageTable(SQLModel, table=True):
     error_message: str | None = Field(default=None, max_length=255, nullable=True)
     cancel_requested_at: datetime | None = Field(
         default=None, nullable=True, sa_type=DateTime(timezone=True)
+    )
+    # 图片消息：关联已登记的媒体；检测消息：关联本次 case
+    media_id: str | None = Field(
+        default=None,
+        foreign_key="media_assets.id",
+        ondelete="SET NULL",
+        max_length=32,
+        nullable=True,
+    )
+    case_id: str | None = Field(
+        default=None,
+        foreign_key="cases.id",
+        ondelete="SET NULL",
+        max_length=32,
+        nullable=True,
     )
     created_at: datetime = Field(
         default_factory=_utcnow, nullable=False, sa_type=DateTime(timezone=True)
@@ -199,3 +223,176 @@ class ChatRunTable(SQLModel, table=True):
     finished_at: datetime | None = Field(
         default=None, nullable=True, sa_type=DateTime(timezone=True)
     )
+
+
+class MediaAssetTable(SQLModel, table=True):
+    """media_assets 表：媒体元数据，文件本体落盘不入库。"""
+
+    __tablename__ = "media_assets"
+    __table_args__ = (
+        Index("uq_media_assets_user_sha", "user_id", "sha256", unique=True),
+        Index("idx_media_assets_user_created", "user_id", "created_at"),
+    )
+
+    id: str = Field(primary_key=True, max_length=32)
+    user_id: str = Field(
+        foreign_key="users.id",
+        ondelete="CASCADE",
+        max_length=32,
+        nullable=False,
+    )
+    sha256: str = Field(sa_type=CHAR(64), nullable=False)
+    kind: str = Field(max_length=8, nullable=False)
+    source: str = Field(default="upload", max_length=8, nullable=False)
+    storage_uri: str = Field(max_length=255, nullable=False)
+    mime: str = Field(max_length=64, nullable=False)
+    size_bytes: int = Field(nullable=False)
+    width: int | None = Field(default=None, nullable=True)
+    height: int | None = Field(default=None, nullable=True)
+    duration_ms: int | None = Field(default=None, nullable=True)
+    fps: float | None = Field(default=None, nullable=True)
+    probe: dict = Field(default_factory=dict, nullable=False, sa_type=JSONB)
+    status: str = Field(default="ready", max_length=16, nullable=False)
+    error_code: str | None = Field(default=None, max_length=64, nullable=True)
+    error_message: str | None = Field(default=None, max_length=255, nullable=True)
+    created_at: datetime = Field(
+        default_factory=_utcnow, nullable=False, sa_type=DateTime(timezone=True)
+    )
+    expires_at: datetime | None = Field(
+        default=None, nullable=True, sa_type=DateTime(timezone=True)
+    )
+
+
+class CaseTable(SQLModel, table=True):
+    """cases 表：一个 conversation 最多一个检测 case。"""
+
+    __tablename__ = "cases"
+    __table_args__ = (
+        Index("uq_cases_conversation", "conversation_id", unique=True),
+        Index("idx_cases_user_created", "user_id", "created_at"),
+    )
+
+    id: str = Field(primary_key=True, max_length=32)
+    conversation_id: str = Field(
+        foreign_key="conversations.id",
+        ondelete="CASCADE",
+        max_length=32,
+        nullable=False,
+    )
+    user_id: str = Field(
+        foreign_key="users.id",
+        ondelete="CASCADE",
+        max_length=32,
+        nullable=False,
+    )
+    media_id: str = Field(
+        foreign_key="media_assets.id",
+        ondelete="RESTRICT",
+        max_length=32,
+        nullable=False,
+    )
+    status: str = Field(default="registered", max_length=16, nullable=False)
+    focus_window: list | None = Field(default=None, nullable=True, sa_type=JSONB)
+    mentioned_evidence: list = Field(
+        default_factory=list, nullable=False, sa_type=JSONB
+    )
+    preprocess: dict = Field(default_factory=dict, nullable=False, sa_type=JSONB)
+    error_code: str | None = Field(default=None, max_length=64, nullable=True)
+    error_message: str | None = Field(default=None, max_length=255, nullable=True)
+    created_at: datetime = Field(
+        default_factory=_utcnow, nullable=False, sa_type=DateTime(timezone=True)
+    )
+    updated_at: datetime = Field(
+        default_factory=_utcnow, nullable=False, sa_type=DateTime(timezone=True)
+    )
+    ready_at: datetime | None = Field(
+        default=None, nullable=True, sa_type=DateTime(timezone=True)
+    )
+
+
+class EvidenceTable(SQLModel, table=True):
+    """evidences 表：算法输出经确定性加工后的可引用事实。"""
+
+    __tablename__ = "evidences"
+    __table_args__ = (
+        Index("idx_evidences_case_created", "case_id", "created_at"),
+        Index("idx_evidences_case_type", "case_id", "type"),
+    )
+
+    id: str = Field(primary_key=True, max_length=32)
+    case_id: str = Field(
+        foreign_key="cases.id",
+        ondelete="CASCADE",
+        max_length=32,
+        nullable=False,
+    )
+    media_id: str = Field(
+        foreign_key="media_assets.id",
+        ondelete="RESTRICT",
+        max_length=32,
+        nullable=False,
+    )
+    source: str = Field(max_length=64, nullable=False)
+    type: str = Field(max_length=32, nullable=False)
+    metric: str = Field(max_length=64, nullable=False)
+    value_num: float | None = Field(default=None, nullable=True)
+    value_text: str | None = Field(default=None, nullable=True, sa_type=Text)
+    value_type: str = Field(max_length=16, nullable=False)
+    unit: str | None = Field(default=None, max_length=16, nullable=True)
+    threshold: float | None = Field(default=None, nullable=True)
+    region: str | None = Field(default=None, max_length=32, nullable=True)
+    window_start: float | None = Field(default=None, nullable=True)
+    window_end: float | None = Field(default=None, nullable=True)
+    frame_ts_ms: int | None = Field(default=None, nullable=True)
+    artifact_uri: str | None = Field(default=None, max_length=255, nullable=True)
+    text: str = Field(nullable=False, sa_type=Text)
+    created_at: datetime = Field(
+        default_factory=_utcnow, nullable=False, sa_type=DateTime(timezone=True)
+    )
+
+
+class CaseEventTable(SQLModel, table=True):
+    """case_events 表：SSE 事件留痕，用于断线重连补发。"""
+
+    __tablename__ = "case_events"
+    __table_args__ = (
+        Index("uq_case_events_case_seq", "case_id", "seq", unique=True),
+        Index("idx_case_events_case_created", "case_id", "created_at"),
+    )
+
+    id: str = Field(primary_key=True, max_length=32)
+    case_id: str = Field(
+        foreign_key="cases.id",
+        ondelete="CASCADE",
+        max_length=32,
+        nullable=False,
+    )
+    seq: int = Field(nullable=False)
+    event_type: str = Field(max_length=16, nullable=False)
+    payload: dict = Field(default_factory=dict, nullable=False, sa_type=JSONB)
+    created_at: datetime = Field(
+        default_factory=_utcnow, nullable=False, sa_type=DateTime(timezone=True)
+    )
+
+
+class CaseReportTable(SQLModel, table=True):
+    """case_reports 表：报告快照，保证结论可复现。"""
+
+    __tablename__ = "case_reports"
+
+    case_id: str = Field(
+        primary_key=True,
+        foreign_key="cases.id",
+        ondelete="CASCADE",
+        max_length=32,
+    )
+    status: str = Field(max_length=16, nullable=False)
+    algorithms_json: list = Field(
+        default_factory=list, nullable=False, sa_type=JSONB
+    )
+    decision_json: dict = Field(default_factory=dict, nullable=False, sa_type=JSONB)
+    report_json: dict = Field(default_factory=dict, nullable=False, sa_type=JSONB)
+    generated_at: datetime = Field(
+        default_factory=_utcnow, nullable=False, sa_type=DateTime(timezone=True)
+    )
+

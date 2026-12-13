@@ -4,6 +4,7 @@ Revision ID: 20261210_chat
 Revises: 20261210_auth
 Create Date: 2026-12-10
 """
+
 from collections.abc import Sequence
 
 from alembic import op
@@ -91,9 +92,7 @@ def upgrade() -> None:
         "CREATE INDEX IF NOT EXISTS idx_messages_conversation_created "
         "ON messages (conversation_id, created_at)"
     )
-    op.execute(
-        "CREATE INDEX IF NOT EXISTS idx_messages_user ON messages (user_id)"
-    )
+    op.execute("CREATE INDEX IF NOT EXISTS idx_messages_user ON messages (user_id)")
     op.execute(
         "CREATE INDEX IF NOT EXISTS idx_messages_status_updated "
         "ON messages (status, updated_at)"

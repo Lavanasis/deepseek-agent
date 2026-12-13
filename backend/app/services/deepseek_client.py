@@ -1,3 +1,5 @@
+"""DeepSeek 流式客户端：解析 SSE、映射上游错误，并在未出字前重试一次。"""
+
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 

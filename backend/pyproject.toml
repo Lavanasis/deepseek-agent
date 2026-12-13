@@ -1,6 +1,8 @@
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+# 在 pytest 创建临时文件之前重定向到 .tmp，避免受限环境下落进项目根目录
+addopts = "-p tests._tempdir_plugin"
 
 [tool.ruff]
 line-length = 88

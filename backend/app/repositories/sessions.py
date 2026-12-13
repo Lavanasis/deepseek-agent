@@ -1,3 +1,5 @@
+"""会话存储契约与 SessionRecord 结构，底层可替换为 PostgreSQL / Redis。"""
+
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol

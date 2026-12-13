@@ -1,3 +1,5 @@
+"""一次生成尝试的记录契约：关联用户消息与助手回复，并保存可观测指标。"""
+
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
@@ -39,6 +41,10 @@ class ChatRunRepository(Protocol):
         self, user_message_id: str, user_id: str
     ) -> ChatRun | None: ...
 
+    def get_by_assistant_message(
+        self, assistant_message_id: str, user_id: str
+    ) -> ChatRun | None: ...
+
     def mark_running(self, run_id: str) -> None: ...
 
     def finish(
@@ -55,3 +61,5 @@ class ChatRunRepository(Protocol):
     ) -> None: ...
 
     def converge_stale(self, *, older_than: datetime) -> int: ...
+
+    def delete_older_than(self, cutoff: datetime) -> int: ...

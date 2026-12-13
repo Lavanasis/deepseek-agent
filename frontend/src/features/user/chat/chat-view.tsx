@@ -1,23 +1,20 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
-import {
-  ImageIcon,
-  MessageSquarePlus,
-  ScanFace,
-  Sparkles,
-  Video,
-} from "lucide-react";
+import { ImageIcon, ScanFace, Sparkles, Video } from "lucide-react";
+import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { getConversation } from "@/api/user/conversations";
 import { Composer } from "@/features/user/chat/composer";
 import { MessageList } from "@/features/user/chat/message-list";
 import { useDraftStore } from "@/features/user/chat/draft-store";
 import { useChatStream } from "@/features/user/chat/hooks/use-chat-stream";
 import { useConversationMessages } from "@/features/user/chat/hooks/use-conversations";
 import { useChatStore, selectConversation } from "@/stores/chat-store";
+
+const ALLOWED_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 
 const examples = [
   {
@@ -51,6 +48,33 @@ export function ChatView({ conversationId }: { conversationId?: string }) {
   const draft = useDraftStore((state) => state.drafts[draftKey] ?? "");
   const setDraft = useDraftStore((state) => state.setDraft);
   const clearDraft = useDraftStore((state) => state.clearDraft);
+  const [pendingMedia, setPendingMedia] = useState<{
+    file: File;
+    url: string;
+    name: string;
+  } | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (pendingMedia) URL.revokeObjectURL(pendingMedia.url);
+    };
+  }, [pendingMedia]);
+
+  // 刷新会话元信息，保证 caseId / 标题在移动端（侧栏未挂载）也可用
+  useEffect(() => {
+    if (!activeId) return;
+    let cancelled = false;
+    getConversation(activeId)
+      .then((item) => {
+        if (!cancelled) useChatStore.getState().upsertConversation(item);
+      })
+      .catch(() => {
+        // 元信息刷新失败不影响消息展示
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeId]);
 
   const {
     messages,
@@ -69,16 +93,52 @@ export function ChatView({ conversationId }: { conversationId?: string }) {
     }
   }, []);
 
-  const { generating, send, stop, retry } = useChatStream(activeId, {
-    onConversationCreated: handleConversationCreated,
-  });
+  const { generating, contextTruncated, cooldownSeconds, send, stop, retry } =
+    useChatStream(activeId, {
+      onConversationCreated: handleConversationCreated,
+    });
+
+  const handlePickMedia = useCallback(
+    (file: File) => {
+      if (conversation?.caseId) {
+        toast.warning("当前对话已有检测任务，请点击左侧「+ 新对话」后再上传");
+        return;
+      }
+      if (file.type.startsWith("video/")) {
+        toast.info("视频检测将在后续版本开放，当前请先上传图片");
+        return;
+      }
+      if (!ALLOWED_IMAGE_TYPES.includes(file.type)) {
+        toast.error("仅支持 jpg / png / webp 图片");
+        return;
+      }
+      if (file.size > MAX_IMAGE_BYTES) {
+        toast.error("图片不能超过 10 MB");
+        return;
+      }
+      setPendingMedia({
+        file,
+        url: URL.createObjectURL(file),
+        name: file.name,
+      });
+    },
+    [conversation?.caseId]
+  );
+
+  const handleRemoveMedia = useCallback(() => {
+    setPendingMedia(null);
+  }, []);
 
   const handleSend = useCallback(() => {
     const content = draft.trim();
-    if (!content) return;
+    if (!content && !pendingMedia) return;
+
+    // 点击发送即先渲染用户消息与「思考中」占位，上传与检测在后台继续
+    const file = pendingMedia?.file;
     clearDraft(draftKey);
-    void send(content);
-  }, [clearDraft, draft, draftKey, send]);
+    setPendingMedia(null);
+    void send(content, file ? { file } : undefined);
+  }, [clearDraft, draft, draftKey, pendingMedia, send]);
 
   const handleRetry = useCallback(
     (userMessageId: string) => {
@@ -101,22 +161,22 @@ export function ChatView({ conversationId }: { conversationId?: string }) {
               {conversation?.title ?? "新对话"}
             </h1>
             <p className="hidden truncate text-xs text-muted-foreground sm:block">
-              纯文字对话 · 检测能力将在下一阶段开放
+              文字对话 · 可上传图片进行检测
             </p>
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-2">
           <Badge variant="outline" className="hidden sm:inline-flex">
-            文字对话
+            图片检测
           </Badge>
-          <Button asChild variant="outline" size="sm" className="gap-1.5">
-            <Link href="/user/chat">
-              <MessageSquarePlus className="size-3.5" />
-              <span className="hidden sm:inline">新对话</span>
-            </Link>
-          </Button>
         </div>
       </header>
+
+      {contextTruncated && (
+        <div className="shrink-0 border-b border-amber-200 bg-amber-50 px-4 py-2 text-center text-xs text-amber-700">
+          历史对话较长，本次仅携带最近上下文；如需完整回顾，建议开启新对话。
+        </div>
+      )}
 
       {isEmpty ? (
         <div className="thin-scrollbar flex-1 overflow-y-auto">
@@ -129,7 +189,7 @@ export function ChatView({ conversationId }: { conversationId?: string }) {
             </h2>
             <p className="mt-2 max-w-md text-sm leading-relaxed text-muted-foreground">
               我可以解答人脸伪造检测、图像与视频鉴伪的原理和判断思路。
-              当前版本只提供文字对话，暂不支持上传图片或视频。
+              也可以点击输入框左侧的图片按钮，上传图片开始检测。
             </p>
             <div className="mt-8 grid w-full gap-3 sm:grid-cols-3">
               {examples.map((example) => (
@@ -168,6 +228,19 @@ export function ChatView({ conversationId }: { conversationId?: string }) {
         onSend={handleSend}
         onStop={stop}
         generating={generating}
+        cooldownSeconds={cooldownSeconds}
+        onPickMedia={handlePickMedia}
+        mediaDisabledReason={
+          conversation?.caseId
+            ? "当前对话已有检测任务，请新建对话后上传"
+            : undefined
+        }
+        pendingMedia={
+          pendingMedia
+            ? { url: pendingMedia.url, name: pendingMedia.name }
+            : null
+        }
+        onRemoveMedia={handleRemoveMedia}
       />
     </div>
   );

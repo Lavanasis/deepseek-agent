@@ -1,3 +1,5 @@
+"""鉴权依赖：解析 Cookie 得到当前用户（含会话续期），并提供来源校验与客户端 IP。"""
+
 from urllib.parse import urlparse
 
 from fastapi import Depends, Request, Response
@@ -9,7 +11,7 @@ from app.core.errors import AppError, ErrorCode
 from app.core.sessions import SessionManager
 from app.db.session import get_engine
 from app.deps.providers import get_session_manager, get_user_repository
-from app.repositories.postgres_sessions import PostgresSessionStore
+from app.repositories.postgres.sessions import PostgresSessionStore
 from app.repositories.users import User, UserRepository
 
 

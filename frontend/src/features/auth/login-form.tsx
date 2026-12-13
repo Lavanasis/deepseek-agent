@@ -33,7 +33,7 @@ function sanitizeRedirect(value: string | null) {
 function resolveLoginError(error: unknown): string {
   if (error instanceof ApiError) {
     switch (error.code) {
-      case ApiCode.AUTH_INVALID_CREDENTIALS:
+      case ApiCode.AUTH_INVALID:
         return "账号或密码错误";
       case ApiCode.ACCOUNT_DISABLED:
         return "账号已被禁用";

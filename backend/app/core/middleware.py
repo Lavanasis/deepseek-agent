@@ -1,3 +1,5 @@
+"""请求中间件：为每个请求生成或透传 X-Request-ID，便于日志链路追踪。"""
+
 from uuid import uuid4
 
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint

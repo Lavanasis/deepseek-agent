@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { PageHeader } from "@/components/layout/page-header";
 import { EmptyState } from "@/components/shared/empty-state";
-import { AlgorithmConfigView } from "@/features/admin-knowledge/algorithm-config-view";
+import { AlgorithmConfigView } from "@/features/admin/knowledge/algorithm-config-view";
 import { mockAlgorithms } from "@/mocks/data";
 
 export const metadata: Metadata = {

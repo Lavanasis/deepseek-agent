@@ -1,3 +1,5 @@
+"""全局配置：统一从环境变量/.env 读取，并对生产环境做安全校验。"""
+
 from functools import lru_cache
 from typing import Annotated
 
@@ -57,6 +59,38 @@ class Settings(BaseSettings):
     chat_stale_seconds: int = 120
     chat_rate_limit_per_minute: int = 20
     chat_max_concurrent_streams: int = 2
+    # 单次生成总时长上限：超时落 failed / timeout
+    chat_max_duration_seconds: int = 180
+    # chat_runs 保留天数，启动清理时删除更早的记录
+    chat_runs_retention_days: int = 30
+    # 请求体大小上限（字节），默认 1MB
+    chat_max_request_bytes: int = 1_048_576
+
+    # ---- 媒体接入与案例分析（人脸鉴伪 P1） ----
+    # 本地数据目录：媒体文件与产物都放在这里，数据库只存内部 URI
+    data_dir: str = "data"
+    media_dir: str = "data/media"
+    artifact_dir: str = "data/artifacts"
+    max_image_bytes: int = 10_485_760
+    max_image_pixels: int = 40_000_000
+    max_video_bytes: int = 209_715_200
+    max_video_duration_s: int = 180
+    media_retention_days: int = 7
+
+    # 算法 1：fake 用于权重接入前的契约联调；http 走独立推理服务
+    algo_a_mode: str = "fake"
+    algo_a_endpoint: str = "http://127.0.0.1:9001"
+    algo_a_version: str = "v1.0.0"
+    algo_a_timeout_s: float = 30
+    algo_a_max_failures: int = 3
+    algo_a_circuit_cooldown_s: int = 30
+
+    # 判定阈值：单一模型模式更保守
+    fake_threshold: float = 0.80
+    real_threshold: float = 0.30
+    # 进程内任务队列容量，满时返回 429
+    case_queue_max_size: int = 100
+    case_worker_count: int = 1
 
     @field_validator("allowed_origins", "cors_origins", mode="before")
     @classmethod

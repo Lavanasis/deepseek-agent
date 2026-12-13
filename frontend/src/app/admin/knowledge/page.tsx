@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 
-import { KnowledgeView } from "@/features/admin-knowledge/knowledge-view";
+import { KnowledgeView } from "@/features/admin/knowledge/knowledge-view";
 
 export const metadata: Metadata = {
   title: "知识文章",

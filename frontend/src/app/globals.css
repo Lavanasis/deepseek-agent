@@ -155,3 +155,12 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/* 报告页警示语义色：仅追加变量，不改动既有变量与工具类 */
+:root {
+  --warning: #d97706;
+}
+
+@theme inline {
+  --color-warning: var(--warning);
+}

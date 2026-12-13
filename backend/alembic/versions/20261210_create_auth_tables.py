@@ -4,6 +4,7 @@ Revision ID: 20261210_auth
 Revises:
 Create Date: 2026-12-10
 """
+
 from collections.abc import Sequence
 
 from alembic import op

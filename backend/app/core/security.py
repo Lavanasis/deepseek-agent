@@ -1,3 +1,5 @@
+"""密码与令牌工具：scrypt 计算密码哈希，SHA-256 保存会话令牌的摘要。"""
+
 import base64
 import hashlib
 import hmac

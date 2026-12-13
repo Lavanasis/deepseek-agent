@@ -1,8 +1,6 @@
-import { apiFetch } from "@/api/client";
-import type {
-  Conversation,
-  ConversationListResponse,
-} from "@/types/user/conversation";
+import { apiFetch, apiFetchPaged, dedupeInFlight, newRequestId } from "@/api/client";
+import type { PagedEnvelope } from "@/types/common";
+import type { Conversation } from "@/types/user/conversation";
 
 function query(params: { cursor?: string; limit?: number }): string {
   const search = new URLSearchParams();
@@ -15,19 +13,25 @@ function query(params: { cursor?: string; limit?: number }): string {
 export function listConversations(params: {
   cursor?: string;
   limit?: number;
-} = {}): Promise<ConversationListResponse> {
-  return apiFetch<ConversationListResponse>(`/conversations${query(params)}`);
+} = {}): Promise<PagedEnvelope<Conversation>> {
+  const suffix = query(params);
+  return dedupeInFlight(`conversations:${suffix}`, () =>
+    apiFetchPaged<Conversation>(`/conversations${suffix}`)
+  );
 }
 
 export function createConversation(title?: string): Promise<Conversation> {
   return apiFetch<Conversation>("/conversations", {
     method: "POST",
+    headers: { "Idempotency-Key": newRequestId() },
     body: JSON.stringify(title ? { title } : {}),
   });
 }
 
 export function getConversation(id: string): Promise<Conversation> {
-  return apiFetch<Conversation>(`/conversations/${id}`);
+  return dedupeInFlight(`conversation:${id}`, () =>
+    apiFetch<Conversation>(`/conversations/${id}`)
+  );
 }
 
 export function renameConversation(
@@ -40,6 +44,7 @@ export function renameConversation(
   });
 }
 
+/** 删除会话成功返回 204，无响应体。 */
 export function deleteConversation(id: string): Promise<void> {
   return apiFetch<void>(`/conversations/${id}`, { method: "DELETE" });
 }

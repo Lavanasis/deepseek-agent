@@ -2,7 +2,7 @@ import { cookies } from "next/headers";
 import { cache } from "react";
 
 import type { Session } from "@/types/auth";
-import type { ApiResponse } from "@/types/common";
+import type { ApiEnvelope } from "@/types/common";
 
 const API_INTERNAL_URL = (
   process.env.API_INTERNAL_URL ?? "http://127.0.0.1:8000/api/v1"
@@ -26,7 +26,7 @@ export const getSession = cache(async (): Promise<ServerSessionResult> => {
   }
 
   try {
-    const response = await fetch(`${API_INTERNAL_URL}/auth/session`, {
+    const response = await fetch(`${API_INTERNAL_URL}/sessions/current`, {
       headers: { cookie: `${SESSION_COOKIE_NAME}=${token}` },
       cache: "no-store",
       signal: AbortSignal.timeout(3000),
@@ -39,7 +39,7 @@ export const getSession = cache(async (): Promise<ServerSessionResult> => {
       return { status: "error" };
     }
 
-    const body = (await response.json()) as ApiResponse<Session>;
+    const body = (await response.json()) as ApiEnvelope<Session>;
     return { status: "authenticated", session: body.data };
   } catch {
     return { status: "error" };

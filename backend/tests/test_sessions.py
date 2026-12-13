@@ -1,3 +1,5 @@
+"""会话过期与吊销规则的单元测试：滑动过期、绝对过期、单会话/全会话失效。"""
+
 import copy
 from datetime import datetime, timedelta, timezone
 

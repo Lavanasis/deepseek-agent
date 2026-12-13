@@ -1,7 +1,7 @@
 "use client";
 
-import Link from "next/link";
-import { Menu, MessageSquarePlus, ShieldCheck } from "lucide-react";
+import { useEffect } from "react";
+import { Menu, ShieldCheck } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -12,12 +12,29 @@ import {
   SheetTrigger,
 } from "@/components/ui/sheet";
 import { ConversationSidebar } from "@/features/user/chat/conversation-sidebar";
+import { useConversationList } from "@/features/user/chat/hooks/use-conversations";
+import { useChatStore } from "@/stores/chat-store";
 
 export function UserShell({ children }: { children: React.ReactNode }) {
+  const conversationList = useConversationList();
+
+  // 用户聊天模块自行监听会话失效/退出事件，避免共享布局反向依赖聊天 store
+  useEffect(() => {
+    const clear = () => useChatStore.getState().clear();
+    window.addEventListener("auth:session-cleared", clear);
+    window.addEventListener("auth:session-expired", clear);
+    return () => {
+      window.removeEventListener("auth:session-cleared", clear);
+      window.removeEventListener("auth:session-expired", clear);
+    };
+  }, []);
+
   return (
     <div className="flex h-[calc(100vh-4rem)] overflow-hidden">
-      <aside className="hidden w-72 shrink-0 border-r border-sidebar-border bg-sidebar lg:block">
-        <ConversationSidebar />
+      <aside className="hidden w-72 shrink-0 flex-col border-r border-sidebar-border bg-sidebar lg:flex">
+        <div className="min-h-0 flex-1">
+          <ConversationSidebar list={conversationList} />
+        </div>
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
@@ -36,7 +53,7 @@ export function UserShell({ children }: { children: React.ReactNode }) {
                 </SheetTitle>
               </SheetHeader>
               <div className="h-[calc(100%-65px)]">
-                <ConversationSidebar />
+                <ConversationSidebar list={conversationList} />
               </div>
             </SheetContent>
           </Sheet>
@@ -44,11 +61,6 @@ export function UserShell({ children }: { children: React.ReactNode }) {
             <ShieldCheck className="size-4 shrink-0 text-primary" />
             <span className="truncate">人脸伪造检测助手</span>
           </span>
-          <Button asChild variant="ghost" size="icon-sm" aria-label="新对话">
-            <Link href="/user/chat">
-              <MessageSquarePlus className="size-4" />
-            </Link>
-          </Button>
         </div>
         <div className="min-h-0 flex-1">{children}</div>
       </div>

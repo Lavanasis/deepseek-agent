@@ -1,10 +1,13 @@
+"""认证相关请求/响应模型，字段统一以 camelCase 输出给前端。"""
+
 import re
 from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from pydantic.alias_generators import to_camel
 
-from app.repositories.users import Role
+from app.repositories.sessions import SessionRecord
+from app.repositories.users import Role, User
 
 
 class CamelModel(BaseModel):
@@ -47,3 +50,16 @@ class UserOut(CamelModel):
 class SessionOut(CamelModel):
     user: UserOut
     expires_at: datetime
+
+    @classmethod
+    def from_session(cls, user: User, record: SessionRecord) -> "SessionOut":
+        """由用户与会话记录构造登录态输出。"""
+        return cls(
+            user=UserOut(
+                id=user.id,
+                username=user.username,
+                display_name=user.display_name,
+                role=user.role,
+            ),
+            expires_at=record.expires_at,
+        )

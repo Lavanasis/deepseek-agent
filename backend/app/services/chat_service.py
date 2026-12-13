@@ -1,3 +1,5 @@
+"""流式对话编排：转发增量、节流落库，并处理取消、心跳与生成终态。"""
+
 import asyncio
 import json
 import logging
@@ -9,9 +11,13 @@ from anyio import to_thread
 
 from app.core.config import Settings
 from app.db.session import session_scope
-from app.repositories.postgres_chat_runs import PostgresChatRunRepository
-from app.repositories.postgres_messages import PostgresMessageRepository
-from app.schemas.chat import ChatMetaOut, ChatStreamErrorOut
+from app.repositories.postgres.chat_runs import PostgresChatRunRepository
+from app.repositories.postgres.messages import PostgresMessageRepository
+from app.schemas.chat import (
+    ChatDeltaOut,
+    ChatStartOut,
+    chat_error_event,
+)
 from app.services.cancel_registry import CancelRegistry, ConcurrencyGuard
 from app.services.deepseek_client import (
     DeepSeekClient,
@@ -83,32 +89,50 @@ class ChatService:
         last_persist_at = started
         usage: LlmUsage | None = None
         finish_reason = "stop"
+        timeout_error: LlmError | None = None
         iterator = None
         task: asyncio.Task | None = None
 
         try:
-            # 先发送 meta，保证前端拿到服务端消息 ID
+            # 首条 message 事件携带消息 ID 与会话 ID，保证前端先拿到服务端 ID
             yield sse(
-                "meta",
-                ChatMetaOut(
+                "message",
+                ChatStartOut(
                     conversation_id=prepared.conversation_id,
                     user_message_id=prepared.user_message.id,
-                    assistant_message_id=assistant_id,
+                    message_id=assistant_id,
                     model=prepared.model,
+                    context_truncated=prepared.context_truncated,
                 ).model_dump(by_alias=True),
             )
 
             if prepared.replay:
-                if prepared.assistant_message.content:
-                    yield sse("delta", {"text": prepared.assistant_message.content})
-                yield sse(
-                    "done",
-                    {
-                        "messageId": assistant_id,
-                        "finishReason": prepared.assistant_message.finish_reason
-                        or "stop",
-                    },
-                )
+                stored = prepared.assistant_message
+                if stored.content:
+                    yield sse(
+                        "message",
+                        ChatDeltaOut(
+                            message_id=assistant_id, text=stored.content
+                        ).model_dump(by_alias=True),
+                    )
+                if stored.status == "completed":
+                    yield sse(
+                        "done",
+                        {
+                            "messageId": assistant_id,
+                            "finishReason": stored.finish_reason or "stop",
+                        },
+                    )
+                else:
+                    yield sse(
+                        "error",
+                        chat_error_event(
+                            stored.error_code or "INTERNAL_ERROR",
+                            stored.error_message or "生成失败，请重试",
+                            retryable=True,
+                            finish_reason=stored.finish_reason or "upstream_error",
+                        ),
+                    )
                 return
 
             iterator = self._client.stream(prepared.context)
@@ -119,9 +143,23 @@ class ChatService:
                     finish_reason = "user_canceled"
                     break
 
-                done, _ = await asyncio.wait(
-                    {task}, timeout=HEARTBEAT_INTERVAL_SECONDS
+                elapsed = time.monotonic() - started
+                if elapsed >= self._settings.chat_max_duration_seconds:
+                    timeout_error = LlmError(
+                        "LLM_TIMEOUT",
+                        "生成超时，请重试",
+                        http_status=504,
+                        finish_reason="timeout",
+                        retryable=True,
+                    )
+                    break
+
+                # 等待上限同时受心跳间隔与剩余总时长约束，避免超时后继续读上游
+                wait_timeout = min(
+                    HEARTBEAT_INTERVAL_SECONDS,
+                    max(0.1, self._settings.chat_max_duration_seconds - elapsed),
                 )
+                done, _ = await asyncio.wait({task}, timeout=wait_timeout)
                 if not done:
                     # 上游暂无输出：发送心跳注释，保持连接存活
                     yield ": heartbeat\n\n"
@@ -139,7 +177,12 @@ class ChatService:
                         await to_thread.run_sync(self._mark_generating, prepared)
                     buffer.append(event.text)
                     char_count += len(event.text)
-                    yield sse("delta", {"text": event.text})
+                    yield sse(
+                        "message",
+                        ChatDeltaOut(
+                            message_id=assistant_id, text=event.text
+                        ).model_dump(by_alias=True),
+                    )
 
                     now = time.monotonic()
                     if (
@@ -158,6 +201,33 @@ class ChatService:
 
             if cancel_event.is_set():
                 finish_reason = "user_canceled"
+
+            # 超过最大生成时长：定稿 failed / timeout，并通知前端
+            if timeout_error is not None and not cancel_event.is_set():
+                await to_thread.run_sync(
+                    self._finalize,
+                    prepared,
+                    "failed",
+                    "".join(buffer),
+                    "timeout",
+                    usage,
+                    timeout_error,
+                    first_token_ms,
+                    int((time.monotonic() - started) * 1000),
+                )
+                try:
+                    yield sse(
+                        "error",
+                        chat_error_event(
+                            timeout_error.code,
+                            timeout_error.message,
+                            retryable=timeout_error.retryable,
+                            finish_reason=timeout_error.finish_reason,
+                        ),
+                    )
+                except (asyncio.CancelledError, GeneratorExit):
+                    raise
+                return
 
             await to_thread.run_sync(
                 self._finalize,
@@ -198,12 +268,12 @@ class ChatService:
             try:
                 yield sse(
                     "error",
-                    ChatStreamErrorOut(
-                        code=exc.code,
-                        message=exc.message,
+                    chat_error_event(
+                        exc.code,
+                        exc.message,
                         retryable=exc.retryable,
                         finish_reason=exc.finish_reason,
-                    ).model_dump(by_alias=True),
+                    ),
                 )
             except (asyncio.CancelledError, GeneratorExit):
                 raise
@@ -242,12 +312,12 @@ class ChatService:
             try:
                 yield sse(
                     "error",
-                    ChatStreamErrorOut(
-                        code=error.code,
-                        message=error.message,
+                    chat_error_event(
+                        error.code,
+                        error.message,
                         retryable=error.retryable,
                         finish_reason=error.finish_reason,
-                    ).model_dump(by_alias=True),
+                    ),
                 )
             except (asyncio.CancelledError, GeneratorExit):
                 raise

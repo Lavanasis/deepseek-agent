@@ -1,3 +1,5 @@
+"""密码哈希与令牌摘要工具的单元测试。"""
+
 from app.core.security import hash_password, hash_token, new_token, verify_password
 
 

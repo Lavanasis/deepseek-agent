@@ -1,3 +1,5 @@
+"""Alembic 迁移入口：让迁移脚本拿到应用配置与 SQLModel 中登记的表结构。"""
+
 from logging.config import fileConfig
 
 from sqlalchemy import engine_from_config, pool

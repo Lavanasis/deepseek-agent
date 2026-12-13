@@ -1,11 +1,24 @@
-export interface ApiResponse<T> {
-  code: number;
-  message: string;
+/** 成功响应只允许 data / meta，失败响应只有 error（与 Agent.md 第 4 节一致）。 */
+
+export interface ApiEnvelope<T> {
   data: T;
 }
 
-export interface ApiErrorBody {
-  code: number;
+export interface PageMeta {
+  nextCursor: string | null;
+}
+
+export interface PagedEnvelope<T> {
+  data: T[];
+  meta: PageMeta;
+}
+
+export interface ApiErrorDetail {
+  code: string;
   message: string;
-  data?: unknown;
+  details?: unknown;
+}
+
+export interface ApiErrorBody {
+  error: ApiErrorDetail;
 }

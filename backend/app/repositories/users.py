@@ -1,3 +1,5 @@
+"""用户领域模型与仓储契约：业务层只依赖这里，不关心底层存储实现。"""
+
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Literal, Protocol

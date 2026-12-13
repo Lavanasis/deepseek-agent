@@ -10,7 +10,6 @@ import { logout as logoutRequest } from "@/api/auth";
 import { Button } from "@/components/ui/button";
 import { Container } from "@/components/layout/container";
 import { useSession } from "@/features/auth/session-context";
-import { useChatStore } from "@/stores/chat-store";
 import { cn } from "@/lib/utils";
 
 export function Navbar() {
@@ -26,13 +25,14 @@ export function Navbar() {
     try {
       await logoutRequest();
       setSession(null);
-      useChatStore.getState().clear();
+      // 通过事件通知用户聊天模块清空自身状态，共享导航不直接依赖聊天 store
+      window.dispatchEvent(new Event("auth:session-cleared"));
       // 整页跳转：绕过 App Router 客户端缓存，确保退出后绝不残留管理端/用户端页面
       window.location.replace("/");
     } catch {
       // 退出请求失败或超时也不能停留在受保护页面
       setSession(null);
-      useChatStore.getState().clear();
+      window.dispatchEvent(new Event("auth:session-cleared"));
       toast.error("退出请求未完成，已返回首页，请刷新确认登录状态");
       router.replace("/");
     } finally {

@@ -1,3 +1,5 @@
+"""消息数据模型与仓储契约：分页、幂等查询、流式状态更新与过期收敛。"""
+
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
@@ -27,6 +29,8 @@ class Message:
     created_at: datetime
     updated_at: datetime
     completed_at: datetime | None
+    media_id: str | None = None
+    case_id: str | None = None
 
 
 class MessageRepository(Protocol):
@@ -42,6 +46,21 @@ class MessageRepository(Protocol):
     ) -> tuple[list[Message], str | None]: ...
 
     def get_for_user(self, message_id: str, user_id: str) -> Message | None: ...
+
+    def get_by_case_id(
+        self, case_id: str, user_id: str, *, role: str = "assistant"
+    ) -> Message | None: ...
+
+    def finalize_for_case(
+        self,
+        case_id: str,
+        *,
+        status: str,
+        content: str,
+        finish_reason: str,
+        error_code: str | None = None,
+        error_message: str | None = None,
+    ) -> int: ...
 
     def get_by_client_id(
         self, conversation_id: str, client_message_id: str
@@ -60,6 +79,8 @@ class MessageRepository(Protocol):
         client_message_id: str | None = None,
         model: str | None = None,
         message_id: str | None = None,
+        media_id: str | None = None,
+        case_id: str | None = None,
     ) -> Message: ...
 
     def set_generating(self, message_id: str, *, model: str, at: datetime) -> None: ...

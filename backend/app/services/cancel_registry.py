@@ -1,3 +1,5 @@
+"""进程内取消标记与单用户并发流计数；多实例部署时需替换为 Redis。"""
+
 import secrets
 from threading import Event, Lock
 
@@ -65,4 +67,3 @@ class ConcurrencyGuard:
             active.discard(token)
             if not active:
                 self._slots.pop(user_id, None)
-

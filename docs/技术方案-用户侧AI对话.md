@@ -1,5 +1,7 @@
 # 人脸伪造检测助手 · 用户侧 AI 对话技术方案（本期：纯对话 v2.1）
 
+> 2026-12-12 更新：检测入口已收敛到对话内。输入框左侧图片按钮用于上传图片并创建 case；一个 conversation 最多一个 case，第二次上传会提示新建对话。旧 `/user/detect` 入口已下线，直接访问会回到 `/user/chat`。
+
 | 项目 | 内容 |
 | --- | --- |
 | 文档版本 | v2.1（模块边界、状态管理、消息终态修正版） |
@@ -23,7 +25,7 @@
 1. **管理端与用户端严格分模块**。AI 对话只属于用户模块：`app/user/**` + `features/user/chat/**` + `api/user/**` + `types/user/**`；管理端代码不引用聊天模块，聊天模块也不引用管理端。
 2. **前端 interface 统一收口到 `src/types/`**。组件、hooks、api 文件不得内联声明业务 interface；所有请求/响应/实体类型从 `types/user/*` 和 `types/common.ts` 导入。
 3. **明确前端状态管理方案**：使用 Zustand 管理会话、消息与当前流式会话；会话和消息都用 `Map` 存储，数组只在选择器输出时临时生成。
-4. **后端 SSE 逐 chunk 下发**：DeepSeek 每返回一小段文本，FastAPI 立即以 `event: delta` 转发，不在服务端攒完整段再发；前端按「SSE 解析 → renderBuffer → 50ms 定时 flush」渲染，传输层保持小块，渲染层保持稳定。
+4. **后端 SSE 逐 chunk 下发**：DeepSeek 每返回一小段文本，FastAPI 立即以 `event: message` 转发，不在服务端攒完整段再发；前端按「SSE 解析 → renderBuffer → 50ms 定时 flush」渲染，传输层保持小块，渲染层保持稳定。
 5. **多会话使用 Map**：`Map<conversationId, Conversation>` 与 `Map<conversationId, Map<messageId, Message>>`，查找、更新、删除均为 O(1)。
 6. **消息具备完整状态**：`pending / generating / completed / failed / canceled / interrupted`，每次生成都必须落到明确终态。
 7. **中断是流式对话的必备能力，不是异常分支**：明确区分「用户主动中断 `canceled`」与「异常中断 `interrupted`」，并通过服务端终态收敛 + 前端本地收敛，保证不会永远停在「正在生成」。
@@ -44,12 +46,12 @@
 | BE-02 | 会话 CRUD | ✅ | 列表游标分页、新建、详情、重命名、物理删除；越权统一 404 |
 | BE-03 | 历史消息分页 | ✅ | 按 `created_at` 倒序取数后正序返回；游标去重；读取前懒清理超时流式消息 |
 | BE-04 | DeepSeek 客户端 | ✅ | `httpx` 流式解析、`[DONE]`、usage、首 token 前重试 1 次、错误映射 |
-| BE-05 | 发送消息 SSE | ✅ | `meta/delta/done/error`；逐 chunk 不聚合；15s 心跳；关闭代理缓冲响应头 |
-| BE-06 | 取消接口 | ✅ | 数据库 `cancel_requested_at` + 进程内标记；取消幂等；取消与断开可区分 |
-| BE-07 | 终态收敛 | ✅ | 生成器 `finally` 定稿；启动清理 + 历史读取懒清理；2 分钟阈值 |
+| BE-05 | 发送消息 SSE | ✅ | `message/done/error`；逐 chunk 不聚合；15s 心跳；关闭代理缓冲响应头 |
+| BE-06 | 停止接口 | ✅ | `POST /messages/{id}/stop`；数据库 `cancel_requested_at` + 进程内标记；停止幂等；停止与断开可区分 |
+| BE-07 | 终态收敛 | ✅ | 生成器 `finally` 定稿；启动清理 + 历史读取懒清理；2 分钟阈值；整体生成超时（默认 180s）落 `failed/timeout` |
 | BE-08 | 上下文构建 | ✅ | system prompt + 最近 20 条 completed；字符预算 24000；单条 4000 字符；首条消息生成标题 |
-| BE-09 | 幂等与并发 | ✅ | `(conversation_id, client_message_id)` 唯一索引；重复请求回放；同会话生成中 409；单用户并发 2 |
-| BE-10 | 限流与错误码 | ✅ | 每用户 20 条/分钟；429 带 `Retry-After`；业务码 30003–30009 |
+| BE-09 | 幂等与并发 | ✅ | `(conversation_id, client_message_id)` 唯一索引 + `Idempotency-Key`（24h）双重保障；重复请求回放；同会话生成中 409；单用户并发 2 |
+| BE-10 | 限流与错误码 | ✅ | 每用户 20 条/分钟；429 带 `Retry-After`；错误码为大写下划线字符串并登记在 `Agent.md`；请求体上限 1MB（413 `PAYLOAD_TOO_LARGE`） |
 | BE-11 | 测试与可观测 | 🟡 | `chat_runs` 已记录模型/耗时/token/错误码，日志已接入；**聊天链路自动化集成测试未落库** |
 
 ### 0.1.2 前端任务
@@ -57,16 +59,16 @@
 | ID | 任务 | 状态 | 说明 |
 | --- | --- | --- | --- |
 | FE-01 | Interface 层 | ✅ | `types/user/chat.ts` / `types/user/conversation.ts`；旧 `types/conversation.ts` 已删除 |
-| FE-02 | API 层 | ✅ | 会话 CRUD、历史、流式、取消、重试；流式区分 JSON 前置错误与 SSE；401 统一处理 |
+| FE-02 | API 层 | ✅ | 会话 CRUD、历史、流式、停止、重试；流式区分 JSON 前置错误与 SSE；401 统一处理 |
 | FE-03 | Zustand Chat Store | ✅ | 会话/消息均用 Map；选择器输出有序数组；退出登录 `clear()` |
 | FE-04 | 会话列表真实数据 | ✅ | 加载/空/错/骨架；新建、切换、重命名、删除均已验证 |
 | FE-05 | 历史消息分页 | ✅ | 首屏 30 条；上滑加载更早；游标缓存；刷新保留 |
 | FE-06 | SSE 解析器 | ✅ | 分片、中文多字节、CRLF、多行 data、心跳、空 data、非法 JSON；**单测未落库** |
-| FE-07 | 流式状态机 | ✅ | 乐观消息 → meta 对齐 → SSE → renderBuffer → 50ms flush；终态前强制 flush |
-| FE-08 | 消息状态与中断 | ✅ | 六态渲染；`canceled` 与 `interrupted` 区分；无永久 generating |
-| FE-09 | 停止/重试 | ✅ | 先等待 cancel（2s 超时）再 abort；重试生成新助手消息，旧消息保留 |
+| FE-07 | 流式状态机 | ✅ | 乐观消息 → 首条 `message` 事件对齐 ID → SSE → renderBuffer → 50ms flush；终态前强制 flush |
+| FE-08 | 消息状态与中断 | ✅ | 六态渲染；`canceled` 与 `interrupted` 区分；无永久 generating；429 冷却、409 短暂禁用发送 |
+| FE-09 | 停止/重试 | ✅ | 先等待 stop（2s 超时）再 abort；重试生成新助手消息，旧消息保留 |
 | FE-10 | 虚拟列表 | ✅ | ≥50 条启用 `@tanstack/react-virtual`；流式生成时回退普通渲染；动态测量 |
-| FE-11 | 页面状态完善 | ✅ | 骨架、空态、错误重试、自动贴底、回到底部 |
+| FE-11 | 页面状态完善 | ✅ | 骨架、空态、错误重试、自动贴底、回到底部、上下文裁剪提示条 |
 | FE-12 | 图片按钮降级 | ✅ | 保留按钮，点击提示「检测能力将在下一阶段开放」 |
 | FE-13 | E2E 与回归 | 🟡 | 已用浏览器手工走通登录→发送→停止→重试→刷新→重命名→删除；**未接入 Playwright** |
 
@@ -77,8 +79,8 @@
 | 5 接口 | ✅ | 除写接口 CSRF 机制与 204 约定有差异，见 0.1.4 |
 | 6 数据库 | ✅ | 三表 + 索引 + 约束 + 可回滚迁移 |
 | 7 DeepSeek | ✅ | 配置、流式、超时、错误映射、用量估算均已实现 |
-| 8 安全 | 🟡 | 鉴权/越权/限流/密钥/日志已实现；CSRF 采用 Origin 校验；`chat_runs` 30 天保留未实现 |
-| 9 性能 | 🟡 | 心跳、节流落库、索引已实现；仓库未提供 Nginx 配置 |
+| 8 安全 | ✅ | 鉴权/越权/限流/密钥/日志/CSRF 已实现（CSRF 为 Origin 校验）；`chat_runs` 30 天保留清理已实现 |
+| 9 性能 | ✅ | 心跳、节流落库、索引、SSE 不缓冲的 Nginx 示例已实现；未做量化压测 |
 | 10 待办 | ⬜ | 全部为后续阶段，未实现 |
 | 11 测试策略 | 🟡 | 仅保留原有鉴权测试；SSE/聊天/故障注入/E2E 自动化测试未落库 |
 | 13 环境变量 | ✅ | 后端 `.env` / `.env.example` 已补齐；前端使用默认代理配置 |
@@ -89,10 +91,10 @@
 | 项 | 原始约定 | 实际实现 | 原因 |
 | --- | --- | --- | --- |
 | CSRF | POST/PATCH/DELETE 带 `X-CSRF-Token`，双提交 Cookie | SameSite=Lax + Origin/Referer 校验（`verify_origin`） | 项目已统一移除双提交机制，以 `Agent.md` 与项目约束为准 |
-| 删除/取消响应 | `204 No Content` | `200 + {code,message,data:null}` | `Agent.md` 明确禁止 204 |
-| JSON 响应 | 直接返回业务对象 | 统一 `{code,message,data}` 信封 | 同上 |
-| SSE 事件 | 事件格式单独定义 | 保持 `meta/delta/done/error`，不套信封 | 流式接口例外，符合 `Agent.md` |
-| 取消实现 | 内存事件 + 多实例待办 | 内存标记 + `cancel_requested_at`，单实例可靠 | 与方案一致，多实例限制已在代码注释标注 |
+| 响应信封 | 直接返回业务对象 | 已按 `Agent.md` 重构：成功 `{ data, meta? }`、失败 `{ error }`，错误码为字符串 | 旧 `{code,message,data}` 与整数码已下线 |
+| 删除/停止响应 | `204 No Content` | 删除返回 `204` 空响应；停止返回 `200 + { data: null }` | 删除类用 204，同步动作类用 200 |
+| SSE 事件 | 事件格式单独定义 | 固定 `message/done/error`，不套信封 | 流式接口例外，符合 `Agent.md` |
+| 停止实现 | 内存事件 + 多实例待办 | 内存标记 + `cancel_requested_at`，单实例可靠 | 与方案一致，多实例限制已在代码注释标注 |
 
 ---
 
@@ -156,7 +158,11 @@ frontend/src/
 ├── stores/
 │   └── chat-store.ts           # 仅用户端聊天使用
 ├── features/
-│   ├── admin/                  # 管理端功能（现有 admin-* 可逐步收敛）
+│   ├── admin/                  # 管理端功能（已完成收敛）
+│   │   ├── admin-shell.tsx
+│   │   ├── analytics/
+│   │   ├── knowledge/
+│   │   └── records/
 │   ├── auth/                   # 两端共用鉴权
 │   └── user/
 │       └── chat/               # AI 对话，仅用户端
@@ -182,9 +188,10 @@ frontend/src/
 | 用户聊天不引用管理端 | `features/user/chat/**` 禁止导入 `api/admin/**`、`features/admin/**` |
 | 共享层只放通用内容 | `components/ui`、`components/shared`、`lib/`、`api/client.ts`、`types/common.ts` |
 | 类型分域 | 管理端类型放 `types/admin/`，用户端类型放 `types/user/`，禁止互相引用 |
+| 共享布局不依赖角色模块 | `components/layout/navbar.tsx` 只依赖共享鉴权；退出登录通过 `auth:session-cleared` 事件通知用户聊天模块自行清理 |
 | API 分域 | 管理端接口放 `api/admin/`，用户端接口放 `api/user/` |
 
-现有 `features/chat`、`features/admin-analytics` 等目录可以保留一段时间；本期新增/迁移的聊天代码必须落到 `features/user/chat`，管理端代码不因本次改造而移动。`features/chat` 从本期起视为待迁移目录，新增代码禁止再放入；迁移完成后删除旧目录，避免管理端与用户端继续混用。后续可逐步把 `features/admin-*` 收敛到 `features/admin/*`，不影响本期交付。
+> **实现状态：✅ 已完成拆分。** 旧 `features/chat` 已删除；原 `features/admin-analytics`、`features/admin-knowledge`、`features/admin-records` 已分别收敛到 `features/admin/{analytics,knowledge,records}/`；`navbar.tsx` 不再导入 `stores/chat-store.ts`。管理端页面只依赖 `features/admin/**`、共享 UI 与 Mock 数据。
 
 ### 1.4 现有 Mock 的处理
 
@@ -250,8 +257,8 @@ flowchart LR
   → FastAPI 校验登录、归属、CSRF、限流、幂等、会话并发
   → 写入 user message + assistant 占位（pending）
   → 调 DeepSeek chat/completions（stream=true）
-  → 上游每返回一个小 chunk，立即 SSE 转发 event: delta
-  → 首个 delta 到达：消息状态 pending → generating
+  → 上游每返回一个小 chunk，立即 SSE 转发 event: message
+  → 首个增量到达：消息状态 pending → generating
   → 节流更新 assistant 内容到数据库
   → 完成：completed；用户停止：canceled；异常中断：interrupted；上游失败：failed
   → 前端收到 done/error 或流结束，最终收敛到终态
@@ -366,15 +373,13 @@ export interface Conversation {
   id: string;
   title: string;
   messageCount: number;
+  caseId?: string | null;
   createdAt: string;
   updatedAt: string;
 }
-
-export interface ConversationListResponse {
-  items: Conversation[];
-  nextCursor: string | null;
-}
 ```
+
+列表响应用 `types/common.ts` 里的 `PagedEnvelope<T>`（`{ data: T[]; meta: { nextCursor: string | null } }`），不再单独定义 `items/nextCursor` 结构。
 
 `types/user/chat.ts`：
 
@@ -412,25 +417,31 @@ export interface Message {
   createdAt: string;
   updatedAt?: string;
   clientMessageId?: string;
+  mediaId?: string | null;
+  caseId?: string | null;
   finishReason?: FinishReason;
   error?: MessageError;
-}
-
-export interface MessageListResponse {
-  items: Message[];
-  nextCursor: string | null;
 }
 
 export interface SendMessagePayload {
   clientMessageId: string;
   content: string;
+  mediaId?: string;
 }
 
-export interface ChatMeta {
+/** 首条 message 事件：本次生成涉及的消息与会话 */
+export interface ChatStart {
   conversationId: string;
   userMessageId: string;
-  assistantMessageId: string;
+  messageId: string;
   model: string;
+  contextTruncated?: boolean;
+}
+
+/** 增量 message 事件 */
+export interface ChatDelta {
+  messageId: string;
+  text: string;
 }
 
 export interface ChatDone {
@@ -442,15 +453,20 @@ export interface ChatDone {
   };
 }
 
-export interface ChatStreamError {
-  code: string;
-  message: string;
-  retryable: boolean;
-  finishReason: FinishReason;
+/** error 事件的 data：{ error: { code, message, details } } */
+export interface ChatErrorPayload {
+  error: {
+    code: string;
+    message: string;
+    details?: {
+      retryable?: boolean;
+      finishReason?: FinishReason;
+    };
+  };
 }
 ```
 
-`types/common.ts` 继续放 `ApiErrorBody`、`Paginated` 等通用类型。
+列表用 `PagedEnvelope<Message>`；`types/common.ts` 继续放 `ApiEnvelope`、`PagedEnvelope`、`ApiErrorBody` 等通用类型。
 
 ### 3.4 API 层（`src/api/user/`）
 
@@ -460,7 +476,7 @@ export interface ChatStreamError {
 export function listConversations(params?: {
   cursor?: string;
   limit?: number;
-}): Promise<ConversationListResponse>;
+}): Promise<PagedEnvelope<Conversation>>;
 
 export function createConversation(title?: string): Promise<Conversation>;
 
@@ -475,21 +491,21 @@ export function deleteConversation(id: string): Promise<void>;
 export function listMessages(
   conversationId: string,
   params?: { cursor?: string; limit?: number }
-): Promise<MessageListResponse>;
+): Promise<PagedEnvelope<Message>>;
 
 export function streamMessage(
   conversationId: string,
   payload: SendMessagePayload,
   options: {
     signal: AbortSignal;
-    onMeta: (meta: ChatMeta) => void;
+    onStart: (start: ChatStart) => void;
     onDelta: (text: string) => void;
     onDone: (result: ChatDone) => void;
-    onError: (error: ChatStreamError) => void;
+    onError: (payload: ChatErrorPayload) => void;
   }
 ): Promise<void>;
 
-export function cancelMessage(messageId: string): Promise<void>;
+export function stopMessage(messageId: string): Promise<void>;
 
 export function retryMessage(
   messageId: string,
@@ -499,10 +515,11 @@ export function retryMessage(
 
 实现要求：
 
-- 复用 `api/client.ts` 的错误归一化、CSRF 注入与 401 处理。
+- 复用 `api/client.ts` 的错误归一化与 401 处理；列表统一走 `apiFetchPaged`，返回 `{ data, meta }`。
 - 流式接口不能使用 `apiFetch` 直接 `response.json()`；需要读取 `response.body`。
 - 发送前先判断响应 `Content-Type`：`application/json` 表示前置错误（401/409/422 等），`text/event-stream` 才进入解析。
-- 写接口需要 CSRF 防护：本项目通过 SameSite=Lax + Origin/Referer 校验实现，不注入 `X-CSRF-Token`；`cancelMessage` 同样是写操作。
+- 发送与重试必须带 `Idempotency-Key`：发送复用 `clientMessageId`，重试每次生成新的 UUID。
+- 写接口需要 CSRF 防护：本项目通过 SameSite=Lax + Origin/Referer 校验实现，不注入 `X-CSRF-Token`；`stopMessage` 同样是写操作。
 - 所有请求支持 `AbortSignal`。
 
 ### 3.5 Zustand 状态管理（Map）
@@ -831,7 +848,7 @@ const handleTerminal = (status: MessageStatus) => {
 用户主动中断流程：
 
 ```text
-1. 前端调用 POST /messages/{assistantMessageId}/cancel（设置 cancel_requested_at）
+1. 前端调用 POST /messages/{assistantMessageId}/stop（设置 cancel_requested_at）
 2. cancel 成功后 abort 当前 fetch
 3. 服务端生成器检测到 cancel 标记，在 finally 中写 status=canceled
 4. 前端本地立即标记 canceled，不等待服务端
@@ -864,13 +881,15 @@ const handleTerminal = (status: MessageStatus) => {
 - 5xx/网络错误：`failed` 或 `interrupted`，提供重试。
 - 重试：`POST /messages/{id}/retry`，对同一条用户消息生成新的助手回复；旧消息保留。
 
+> **实现状态：✅** 409 后前端冷却 3 秒并提示；429 读取 `Retry-After` 倒计时禁用发送，不做自动循环重试。
+
 ### 3.14 安全与可访问性
 
 - Markdown 不开启原始 HTML，不使用 `dangerouslySetInnerHTML`。
 - 外链 `rel="noopener noreferrer"`。
 - 状态变化（生成中/已停止/已中断）对屏幕阅读器可感知。
 - 发送、停止、重试、切换会话均可键盘操作。
-- 尊重 `prefers-reduced-motion`。
+- 尊重 `prefers-reduced-motion`（气泡跳动、光标闪烁、骨架动画已加 `motion-reduce:animate-none`）。
 
 ---
 
@@ -901,7 +920,7 @@ backend/app/
 
 不新增：Celery、Redis、对象存储、算法服务。
 
-> **实现状态：✅ 已按此分层落地。** 实际额外包含 `repositories/postgres_*.py`（PostgreSQL 实现）、`services/cancel_registry.py`（取消标记与并发槽位）、`services/chat_maintenance.py`（启动清理）、`schemas/conversation.py` 与 `schemas/chat.py`。
+> **实现状态：✅ 已按此分层落地。** 实际额外包含 `repositories/postgres/*.py`（PostgreSQL 实现）、`services/cancel_registry.py`（取消标记与并发槽位）、`services/chat_maintenance.py`（启动清理）、`schemas/conversation.py` 与 `schemas/chat.py`。
 
 ### 4.2 分层职责
 
@@ -940,7 +959,7 @@ backend/app/
 
 ### 4.4 SSE 逐 chunk 下发
 
-- DeepSeek 每返回一个小段文本，FastAPI 立即发送 `event: delta`，**不在服务端聚合**。
+- DeepSeek 每返回一个小段文本，FastAPI 立即发送 `event: message`，**不在服务端聚合**。
 - 单次 chunk 大小由上游决定，可能是 1 个字符，也可能是一小句；前端不得假设固定大小。
 - 空 delta 跳过，不发送。
 - 每 15 秒至少发送一次心跳注释 `: heartbeat`，防止代理断开。
@@ -979,7 +998,7 @@ X-Accel-Buffering: no
 
 由于本期是直接流式，需要显式区分「用户取消」和「网络断开」：
 
-1. 前端点击停止 → `POST /messages/{assistantMessageId}/cancel`。
+1. 前端点击停止 → `POST /messages/{assistantMessageId}/stop`。
 2. 服务端写入 `cancel_requested_at`，并通知当前进程中的流式生成器（内存事件/标志）。
 3. 生成器在下一个 chunk 边界检查标记，停止读取上游，进入 `finally`。
 4. `finally` 中：
@@ -1004,8 +1023,8 @@ X-Accel-Buffering: no
 ### 4.8 并发控制与幂等
 
 - 同一会话同一时间只允许一个 `pending/generating` 助手消息。
-- 发送前查询；存在则 409。
-- `(conversation_id, client_message_id)` 唯一索引保证幂等。
+- 发送前查询；存在则 409 `RUN_IN_PROGRESS`。
+- 幂等三层保障：`Idempotency-Key` 请求头（进程内缓存 24h，重复 key 回放首次结果）+ `(conversation_id, client_message_id)` 唯一索引 + 状态机校验。
 - 多实例部署时存在竞态；本期单实例可接受，后续用 Redis 锁或 Run 表解决（待办）。
 
 ### 4.9 上下文构建
@@ -1017,6 +1036,8 @@ X-Accel-Buffering: no
 - 用户单条消息限制 4000 字符，超出 422。
 - 本期不做摘要压缩；超长会话提示用户开新会话。
 - 不接入知识库/RAG。
+
+> **实现状态：✅** 上下文发生裁剪时，首条 `message` 事件返回 `contextTruncated=true`，前端顶部展示「历史对话较长」提示条。
 
 ### 4.10 DeepSeek 客户端
 
@@ -1045,14 +1066,14 @@ X-Accel-Buffering: no
 | 上游/场景 | HTTP | 业务码 | 前端文案 |
 | --- | --- | --- | --- |
 | 未登录 | 401 | `AUTH_REQUIRED` | 请先登录 |
-| 会话不存在/不属于用户 | 404 | `CONVERSATION_NOT_FOUND` | 会话不存在 |
-| 消息为空/过长 | 422 | `VALIDATION_ERROR` | 输入不合法 |
+| 会话/消息不存在或不属于用户 | 404 | `RESOURCE_NOT_FOUND` | 资源不存在 |
+| 消息为空/过长 | 422 | `VALIDATION_FAILED` | 输入不合法 |
 | 已有生成中消息 | 409 | `RUN_IN_PROGRESS` | 正在生成，请稍候 |
 | DeepSeek 401/403 | 500 | `LLM_CONFIG_ERROR` | 模型服务配置异常 |
 | DeepSeek 429 | 429 | `LLM_RATE_LIMITED` | 请求过于频繁 |
 | DeepSeek 超时 | 504 | `LLM_TIMEOUT` | 模型响应超时 |
 | 上游 5xx | 503 | `LLM_UNAVAILABLE` | 模型服务暂不可用 |
-| 用户取消 | - | `CANCELED` | 已停止生成 |
+| 用户停止 | - | `CANCELED`（SSE 内部 finishReason） | 已停止生成 |
 | 未知异常 | 500 | `INTERNAL_ERROR` | 服务内部错误 |
 
 限流：
@@ -1067,6 +1088,8 @@ X-Accel-Buffering: no
 
 本期复用现有内存限流器；多实例部署时替换为 Redis（待办）。
 
+> **实现状态：✅** 发送/重试按 `Content-Length` 限制 1MB，超出返回 `413` + 统一错误结构；单用户 20 条/分钟与并发 2 已实现。
+
 ---
 
 ## 5. 接口设计
@@ -1076,38 +1099,48 @@ X-Accel-Buffering: no
 - 前缀：`/api/v1`。
 - 鉴权：Cookie Session；写接口通过 SameSite=Lax + Origin/Referer 校验防 CSRF（项目已移除 `X-CSRF-Token` 双提交机制）。
 - 字段：camelCase；时间 ISO 8601 UTC。
-- 错误结构沿用现有：
+- 成功响应只允许 `data` / `meta`：单资源 `{ "data": { ... } }`，列表 `{ "data": [ ... ], "meta": { "nextCursor": ... } }`。
+- 失败响应只允许 `error`：
 
 ```json
 {
-  "code": 30005,
-  "message": "正在生成，请稍候",
-  "data": null
+  "error": {
+    "code": "RUN_IN_PROGRESS",
+    "message": "正在生成，请稍候",
+    "details": { "retryable": true }
+  }
 }
 ```
 
-- 分页：`cursor` + `limit`，返回 `nextCursor`。
-- 归属：会话与消息必须属于当前用户，越权返回 404。
+- 状态码：200 查询 / 更新 / 同步动作成功；201 创建（带 `Location`）；204 删除成功（无 body）；400 / 401 / 403 / 404 / 409 / 413 / 422 / 429 / 5xx 按语义返回。
+- 分页：`?limit=&cursor=`，`meta.nextCursor` 为 `null` 表示没有更多。
+- 归属：会话与消息必须属于当前用户，越权统一 404 `RESOURCE_NOT_FOUND`。
+- 幂等：流式触发的发送 / 重试必须携带 `Idempotency-Key` 请求头（UUID，服务端缓存 24h），并叠加状态机校验；重复 key 返回首次结果。
 
 ### 5.2 接口清单
 
 | 方法 | 路径 | 说明 | 成功响应 |
 | --- | --- | --- | --- |
-| GET | `/conversations` | 会话列表 | `{ items, nextCursor }` |
-| POST | `/conversations` | 新建会话 | `Conversation` |
-| GET | `/conversations/{id}` | 会话详情 | `Conversation` |
-| PATCH | `/conversations/{id}` | 重命名 | `Conversation` |
-| DELETE | `/conversations/{id}` | 删除会话 | `200`（`data: null`） |
-| GET | `/conversations/{id}/messages` | 历史消息分页 | `{ items, nextCursor }` |
+| POST | `/users` | 注册（同时建立会话） | `201` + `{ data: Session }` + `Location` |
+| POST | `/sessions` | 登录 | `201` + `{ data: Session }` + `Location` |
+| GET | `/sessions/current` | 当前会话与角色 | `{ data: Session }` |
+| DELETE | `/sessions/current` | 退出登录 | `204`（无 body） |
+| GET | `/conversations` | 会话列表 | `{ data: Conversation[], meta }` |
+| POST | `/conversations` | 新建会话 | `201` + `{ data: Conversation }` + `Location` |
+| GET | `/conversations/{id}` | 会话详情 | `{ data: Conversation }` |
+| PATCH | `/conversations/{id}` | 重命名 | `{ data: Conversation }` |
+| DELETE | `/conversations/{id}` | 删除会话 | `204`（无 body） |
+| GET | `/conversations/{id}/messages` | 历史消息分页 | `{ data: Message[], meta }` |
 | POST | `/conversations/{id}/messages` | 发送消息，返回 SSE | `text/event-stream` |
-| POST | `/messages/{id}/cancel` | 用户主动中断生成 | `200`（`data: null`） |
+| POST | `/messages/{id}/stop` | 停止生成 | `{ data: null }` |
 | POST | `/messages/{id}/retry` | 重试生成，返回 SSE | `text/event-stream` |
 
 说明：
 
-- 本项目统一禁止 204（见 `Agent.md`），删除与取消均返回 `200` + `data: null`。
-- 本期没有 Run/Event 订阅接口；SSE 由发送接口直接返回。
-- 本期没有上传、检测、报告接口，统一进入待办。
+- 禁止“全返 200 + 业务 code”；删除类接口统一 `204`，不再返回 `data: null`。
+- 新建会话为资源型路径 `POST /conversations`，不再使用 `POST /conversations/create`。
+- 认证动作落到资源上：登录创建 `sessions`，注册创建 `users`，登出删除当前 `session`。
+- 本期没有 Run/Event 订阅接口、上传、检测与报告接口。
 
 ### 5.3 会话列表
 
@@ -1115,22 +1148,24 @@ X-Accel-Buffering: no
 
 ```json
 {
-  "items": [
+  "data": [
     {
       "id": "conv_123",
       "title": "如何判断照片是否被换脸",
       "messageCount": 6,
+      "caseId": null,
       "createdAt": "2026-12-10T08:00:00Z",
       "updatedAt": "2026-12-10T08:05:00Z"
     }
   ],
-  "nextCursor": null
+  "meta": { "nextCursor": null }
 }
 ```
 
 - 按 `updated_at desc` 排序。
 - 只返回当前用户、未删除的会话。
 - `limit` 默认 20，最大 50。
+- `caseId` 是当前会话绑定的检测任务；没有检测时为 `null`，一个会话最多一个 case。
 
 ### 5.4 新建 / 重命名 / 删除
 
@@ -1141,7 +1176,8 @@ X-Accel-Buffering: no
 ```
 
 - `title` 可省略，默认「新对话」。
-- 成功返回 `201`。
+- 成功返回 `201`，响应头 `Location: /api/v1/conversations/{id}`。
+- 可携带 `Idempotency-Key`：同一 key 24h 内重复提交返回首次创建的会话，避免双击产生多个空会话。
 
 `PATCH /conversations/{id}`
 
@@ -1150,11 +1186,13 @@ X-Accel-Buffering: no
 ```
 
 - 标题 1–60 字符，去除首尾空格。
-- 空标题返回 422。
+- 空标题返回 422 `INVALID_TITLE`。
 
 `DELETE /conversations/{id}`
 
+- `id` 通过路径参数传入，必须是会话 ID。
 - 本期物理删除会话及其消息。
+- 成功返回 `204`，无响应体；会话不存在或不属于当前用户返回 404 `RESOURCE_NOT_FOUND`。
 - 删除后前端跳转 `/user/chat`。
 
 ### 5.5 历史消息
@@ -1163,7 +1201,7 @@ X-Accel-Buffering: no
 
 ```json
 {
-  "items": [
+  "data": [
     {
       "id": "msg_u_1",
       "conversationId": "conv_123",
@@ -1182,7 +1220,7 @@ X-Accel-Buffering: no
       "createdAt": "2026-12-10T08:01:03Z"
     }
   ],
-  "nextCursor": "msg_a_1"
+  "meta": { "nextCursor": "msg_a_1" }
 }
 ```
 
@@ -1194,12 +1232,17 @@ X-Accel-Buffering: no
 
 `POST /conversations/{id}/messages`
 
+请求头必须携带 `Idempotency-Key`（UUID）；请求体：
+
 ```json
 {
   "clientMessageId": "c_9f1c2a7e",
-  "content": "怎么判断一张照片是否被换脸？"
+  "content": "怎么判断一张照片是否被换脸？",
+  "mediaId": null
 }
 ```
+
+带 `mediaId` 时 `content` 可以为空；后端会创建 case 并返回检测流，不调用 DeepSeek。检测完成后 assistant 消息会携带 `caseId`，前端据此展示「查看报告」。
 
 响应头：
 
@@ -1211,53 +1254,50 @@ Connection: keep-alive
 X-Accel-Buffering: no
 ```
 
-事件序列：
+事件序列（固定三种事件：`message` / `done` / `error`）：
 
 ```
-event: meta
-data: {"conversationId":"conv_123","userMessageId":"msg_u_1","assistantMessageId":"msg_a_1","model":"deepseek-chat"}
+event: message
+data: {"conversationId":"conv_123","userMessageId":"msg_u_1","messageId":"msg_a_1","model":"deepseek-chat","contextTruncated":false}
 
-event: delta
-data: {"text":"可以"}
+event: message
+data: {"messageId":"msg_a_1","text":"可以"}
 
-event: delta
-data: {"text":"从光照"}
-
-event: delta
-data: {"text":"一致性"}
+event: message
+data: {"messageId":"msg_a_1","text":"从光照"}
 
 event: done
 data: {"messageId":"msg_a_1","finishReason":"stop","usage":{"promptTokens":320,"completionTokens":180}}
 
 event: error
-data: {"code":"LLM_TIMEOUT","message":"模型响应超时，请重试","retryable":true,"finishReason":"timeout"}
+data: {"error":{"code":"LLM_TIMEOUT","message":"模型响应超时，请重试","details":{"retryable":true,"finishReason":"timeout"}}}
 ```
 
 规则：
 
-- `meta` 必须是第一个事件。
-- 每个 `delta` 是一小段文本，可能 1 个字符，也可能一小句。
+- 首条 `message` 事件必须携带 `conversationId` / `userMessageId` / `messageId`，前端据此把乐观消息替换为服务端 ID。
+- 后续 `message` 事件只携带 `{ messageId, text }`，每个事件是一小段文本，可能 1 个字符，也可能一小句。
 - 空 delta 不发送。
 - 每 15 秒至少一次心跳 `: heartbeat`。
-- `done` 后关闭连接。
-- `error` 后关闭连接；前端保留已生成内容。
-- 前置错误（401/409/422/429）返回 JSON，不进入 SSE。
-- 客户端断开时，服务端根据是否收到 cancel 标记写 `canceled` 或 `interrupted`。
+- `done` 后关闭连接；`error` 后关闭连接，前端保留已生成内容。
+- 前置错误（401 / 404 / 409 / 422 / 429）返回普通 JSON + 对应状态码，不进入 SSE。
+- 同一 `Idempotency-Key` 重复请求：首次生成仍在进行返回 409 `RUN_IN_PROGRESS`；已完成则回放首次结果（`message` + `done` 或 `error`）。
+- 客户端断开时，服务端根据是否收到 stop 标记写 `canceled` 或 `interrupted`。
 
 ### 5.7 取消
 
-`POST /messages/{id}/cancel`
+`POST /messages/{id}/stop`
 
-- `{id}` 是助手消息 ID（`assistantMessageId`）。
+- `{id}` 是助手消息 ID（SSE 首条 `message` 事件里的 `messageId`）。
 - 校验消息属于当前用户，且状态为 `pending/generating`。
 - 写入 `cancel_requested_at`，通知本进程生成器。
-- 返回 `200`，`data=null`（项目禁止 204）。
-- 如果消息已经是终态，直接返回 `200`（幂等）。
+- 返回 `200` + `{ "data": null }`；靠状态机保证幂等：已是终态时直接返回成功。
+- 消息不存在或不属于当前用户返回 404 `RESOURCE_NOT_FOUND`。
 
 前端流程：
 
 ```text
-1. 调用 cancel 接口（不等待太久，可 2s 超时）
+1. 调用 stop 接口（不等待太久，可 2s 超时）
 2. abort fetch
 3. 本地立即标记 canceled
 4. 下次拉历史时以服务端终态为准
@@ -1267,10 +1307,12 @@ data: {"code":"LLM_TIMEOUT","message":"模型响应超时，请重试","retryabl
 
 `POST /messages/{id}/retry`
 
+- 请求头必须携带 `Idempotency-Key`。
 - `{id}` 必须是当前用户的一条 **user** 消息。
 - 为该用户消息创建新的 assistant 消息，并流式返回，事件格式同 5.6。
 - 旧的 assistant 消息保留（`failed` / `canceled` / `interrupted`），便于审计。
-- 如果该用户消息已有 `pending/generating` 的助手回复，返回 409。
+- 如果该用户消息已有 `pending/generating` 的助手回复，返回 409 `RUN_IN_PROGRESS`。
+- 同一 `Idempotency-Key` 重复请求：进行中返回 409；已结束则回放首次生成的终态。
 
 ### 5.9 消息状态与终态
 
@@ -1296,16 +1338,22 @@ data: {"code":"LLM_TIMEOUT","message":"模型响应超时，请重试","retryabl
 
 ### 5.10 错误码清单
 
+完整登记表见 `Agent.md` 第 4.5 节，本期用到的与对话链路相关的码：
+
 | 业务码 | HTTP | 场景 |
 | --- | --- | --- |
-| `VALIDATION_ERROR` | 422 | 内容为空、过长、标题非法 |
-| `CONVERSATION_NOT_FOUND` | 404 | 会话不存在或不属于当前用户 |
-| `MESSAGE_NOT_FOUND` | 404 | 消息不存在或不属于当前用户 |
+| `AUTH_REQUIRED` | 401 | 未登录或登录态失效 |
+| `AUTH_INVALID` | 401 | 账号或密码错误 |
+| `ACCOUNT_DISABLED` | 403 | 账号被禁用 |
+| `ORIGIN_NOT_ALLOWED` | 403 | 来源校验失败（CSRF） |
+| `RESOURCE_NOT_FOUND` | 404 | 会话 / 消息不存在或越权 |
 | `RUN_IN_PROGRESS` | 409 | 已有生成中的回复 |
+| `VALIDATION_FAILED` | 422 | 内容为空、过长、参数不合法 |
+| `INVALID_TITLE` | 422 | 标题为空 / 非法 |
 | `RATE_LIMITED` | 429 | 用户发送过于频繁 |
 | `LLM_RATE_LIMITED` | 429 | DeepSeek 限流 |
 | `LLM_TIMEOUT` | 504 | DeepSeek 超时 |
-| `LLM_UNAVAILABLE` | 503 | DeepSeek 5xx/连接失败 |
+| `LLM_UNAVAILABLE` | 503 | DeepSeek 5xx / 连接失败 |
 | `LLM_CONFIG_ERROR` | 500 | Key 缺失、鉴权失败（不暴露细节） |
 | `INTERNAL_ERROR` | 500 | 未知异常 |
 
@@ -1467,6 +1515,9 @@ CHAT_MAX_TOKENS=2048
 CHAT_STALE_SECONDS=120
 CHAT_RATE_LIMIT_PER_MINUTE=20
 CHAT_MAX_CONCURRENT_STREAMS=2
+CHAT_MAX_DURATION_SECONDS=180
+CHAT_RUNS_RETENTION_DAYS=30
+CHAT_MAX_REQUEST_BYTES=1048576
 ```
 
 要求：
@@ -1546,7 +1597,7 @@ CHAT_MAX_CONCURRENT_STREAMS=2
 ### 8.2 CSRF
 
 - **实现状态：✅（采用 Origin 校验，⚠️ 与本文原始约定不同）**
-- `POST /conversations`、`POST /messages`、`POST /cancel`、`PATCH`、`DELETE` 全部经过 `verify_origin`。
+- `POST /conversations`、`POST /conversations/{id}/messages`、`POST /messages/{id}/stop`、`PATCH /conversations/{id}`、`DELETE /conversations/{id}` 全部经过 `verify_origin`。
 - 校验 `Origin`（缺失时回退 `Referer`）是否在 `ALLOWED_ORIGINS` 白名单内，并拒绝 `Sec-Fetch-Site: cross-site`。
 - 配合会话 Cookie 的 `SameSite=Lax` 形成两层防御。
 - 项目已明确移除「双提交 Cookie + X-CSRF-Token」，以 `Agent.md` 与项目约束为准。
@@ -1576,7 +1627,7 @@ CHAT_MAX_CONCURRENT_STREAMS=2
 ### 8.6 数据保留
 
 - ✅ 会话与消息保留至用户删除。
-- ⬜ `chat_runs` 保留 30 天（可配置）**未实现**：目前随会话级联删除，尚无定时清理任务。
+- ✅ `chat_runs` 保留 30 天（`CHAT_RUNS_RETENTION_DAYS`），启动清理时删除更早记录。
 - ⬜ 后续接入检测后，再单独定义资产与报告保留策略。
 
 ---
@@ -1607,11 +1658,11 @@ CHAT_MAX_CONCURRENT_STREAMS=2
 
 ### 9.3 代理配置
 
-> **实现状态：⬜ 仓库未提供该 Nginx 配置。** 开发环境通过 Next.js rewrites 代理；SSE 响应已设置 `Cache-Control: no-cache, no-transform`、`X-Accel-Buffering: no`、`Connection: keep-alive`。生产部署时仍需按下列配置关闭缓冲。
+> **实现状态：✅ 已提供示例配置 `deploy/nginx.conf`。** 开发环境通过 Next.js rewrites 代理；SSE 响应已设置 `Cache-Control: no-cache, no-transform`、`X-Accel-Buffering: no`、`Connection: keep-alive`。`proxy_pass` 不写末尾斜杠，保留 `/api/v1` 前缀。
 
 ```nginx
 location /api/ {
-    proxy_pass http://api:8000/;
+    proxy_pass http://api:8000;
     proxy_http_version 1.1;
     proxy_set_header Connection "";
     proxy_buffering off;
@@ -1776,8 +1827,8 @@ Celery Worker → 调用算法服务 → 写事件 → SSE 推送
 | BE-02 | 会话 CRUD | 列表/新建/详情/重命名/删除 | 归属校验正确；分页正确 | BE-01 | P0 | ✅ 已实现 |
 | BE-03 | 历史消息分页 | 消息查询、游标分页、过期 streaming 修正 | 顺序正确；不重复；越权 404 | BE-01 | P0 | ✅ 已实现 |
 | BE-04 | DeepSeek 客户端 | 流式请求、解析、超时、错误映射 | 假服务测试通过；Key 不泄露 | BE-01 | P0 | ✅ 已实现（临时假服务验证） |
-| BE-05 | 发送消息 SSE | 逐 chunk 转发、meta/delta/done/error | chunk 不聚合；心跳正常；代理不缓冲 | BE-04 | P0 | ✅ 已实现 |
-| BE-06 | 取消接口 | `POST /messages/{id}/cancel` + 内存取消标记 | 用户取消落 canceled；断开落 interrupted | BE-05 | P0 | ✅ 已实现 |
+| BE-05 | 发送消息 SSE | 逐 chunk 转发、message/done/error | chunk 不聚合；心跳正常；代理不缓冲 | BE-04 | P0 | ✅ 已实现 |
+| BE-06 | 停止接口 | `POST /messages/{id}/stop` + 内存取消标记 | 用户停止落 canceled；断开落 interrupted | BE-05 | P0 | ✅ 已实现 |
 | BE-07 | 终态收敛 | finally 定稿、超时清理、启动清理 | 100% 消息进入终态；内容保留 | BE-06 | P0 | ✅ 已实现 |
 | BE-08 | 上下文构建 | 最近 N 条、token/字符预算、标题截断 | 超长输入 422；上下文不超限 | BE-03 | P0 | ✅ 已实现 |
 | BE-09 | 幂等与并发 | `clientMessageId` 去重、会话级并发控制 | 重复请求不重复生成 | BE-05 | P0 | ✅ 已实现 |
@@ -1809,6 +1860,9 @@ CHAT_MAX_TOKENS=2048
 CHAT_STALE_SECONDS=120
 CHAT_RATE_LIMIT_PER_MINUTE=20
 CHAT_MAX_CONCURRENT_STREAMS=2
+CHAT_MAX_DURATION_SECONDS=180
+CHAT_RUNS_RETENTION_DAYS=30
+CHAT_MAX_REQUEST_BYTES=1048576
 ```
 
 ```bash
@@ -1835,7 +1889,8 @@ API_INTERNAL_URL=http://127.0.0.1:8000/api/v1
 - [x] 管理端代码未引用聊天模块；聊天模块未引用管理端代码。
 - [x] 所有业务 interface 位于 `src/types/`，组件/hooks/api 无内联业务声明（运行时 `StreamSession` 按方案保留在 store 内）。
 - [x] 会话与消息状态使用 Map，数组仅由选择器生成。
-- [x] Zustand store 在退出登录时清空（`Navbar` 调用 `useChatStore.getState().clear()`）。
+- [x] Zustand store 在退出登录时清空：`Navbar` 只派发 `auth:session-cleared`，由用户端 `UserShell` 监听并清空，共享布局不依赖聊天 store。
+- [x] 管理端功能已收敛到 `features/admin/{analytics,knowledge,records}/`，与 `features/user/chat/**` 完全分离。
 - [x] 页面不再直接引用 `mockMessages` / `mockConversations`（Mock 中相关数据已移除）。
 
 ### 14.2 功能
@@ -1849,6 +1904,7 @@ API_INTERNAL_URL=http://127.0.0.1:8000/api/v1
 - [x] 首条消息自动生成会话标题（侧栏已验证）。
 - [x] 空会话展示示例问题。
 - [x] 图片按钮保留但提示后续开放，点击提示「检测能力将在下一阶段开放」。
+- [x] 上下文被裁剪时显示「历史对话较长」提示条（`meta.contextTruncated`）。
 
 ### 14.3 状态与中断
 
@@ -1859,11 +1915,12 @@ API_INTERNAL_URL=http://127.0.0.1:8000/api/v1
 - [x] 任何消息不会永久停留在 pending/generating（finally + 启动清理 + 2 分钟懒清理 + 前端本地收敛）。
 - [x] 刷新后服务端终态与前端展示一致（停止后刷新仍为「已停止生成」）。
 - [x] 取消接口幂等；断开与取消能正确区分（重复取消返回 200）。
+- [x] 429 按 `Retry-After` 倒计时禁用发送；409 冷却 3 秒并提示。
 
 ### 14.4 接口与数据库
 
 - [x] 会话/消息接口均校验归属，越权返回 404。
-- [x] `clientMessageId` 重复不会产生重复消息（回放 meta/delta/done）。
+- [x] 同一 `Idempotency-Key` / `clientMessageId` 重复发送不会产生重复消息（回放首条 message + done/error）。
 - [x] 同一会话不会并发交错生成（第二次请求返回 409 / `RUN_IN_PROGRESS`）。
 - [x] 消息状态与 `finish_reason` 正确落库。
 - [x] 会话列表与历史消息分页正确（游标分页顺序、数量、去重已验证）。
@@ -1876,7 +1933,8 @@ API_INTERNAL_URL=http://127.0.0.1:8000/api/v1
 - [x] Markdown 不渲染原始 HTML（`react-markdown` 默认行为，未使用 `dangerouslySetInnerHTML`）。
 - [x] 超长输入、空内容、非法标题均被拒绝（4001 字 / 空白内容 / 空白标题均返回 422）。
 - [x] 429 有明确提示并带 `Retry-After`，前端不自动循环重试。
-- [~] `lint`、`typecheck`、后端测试通过；`build` 在最后一次改动前通过，最终改动后尚未复验（本次构建被中断）。
+- [x] 尊重 `prefers-reduced-motion`（气泡、光标、骨架动画）。
+- [~] `lint`、`typecheck`、后端测试通过；生产 `build` 已验证通过（管理端目录收敛前），收敛后 `typecheck/lint` 与页面渲染通过，尚未再次执行生产构建。
 - [ ] 375 / 768 / 1280 三档布局未逐档验证。
 
 ---
@@ -1911,7 +1969,7 @@ API_INTERNAL_URL=http://127.0.0.1:8000/api/v1
 
 - 本文件是 v2.1，**本期范围只包含纯文字 AI 对话**。
 - 旧版中的人脸检测、双算法、视频时间段、Grad-CAM、报告、敏感人物、Celery 等设计已收敛到第 10 章「待办」。
-- 管理端目录与功能不在本期改动范围；本文件只约定模块边界。
+- 管理端功能本期不做功能改动，但已将 `features/admin-*` 收敛到 `features/admin/*`，与用户聊天彻底分离。
 - 前端布局、鉴权、路由守卫仍参考 [技术方案-前端.md](技术方案-前端.md)。
 - 后续进入检测阶段时，建议新开 `技术方案-检测算法服务.md`，不要继续膨胀本文件。
 

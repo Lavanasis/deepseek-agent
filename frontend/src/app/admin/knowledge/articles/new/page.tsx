@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 
-import { ArticleForm } from "@/features/admin-knowledge/article-form";
+import { ArticleForm } from "@/features/admin/knowledge/article-form";
 
 export const metadata: Metadata = {
   title: "新建文章",

@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { ApiError } from "@/api/client";
-import { cancelMessage, retryMessage, streamMessage } from "@/api/user/chat";
+import { retryMessage, stopMessage, streamMessage } from "@/api/user/chat";
 import { createConversation, getConversation } from "@/api/user/conversations";
+import { uploadImage } from "@/api/user/media";
 import { useChatStore, selectIsGenerating } from "@/stores/chat-store";
 import type {
   ChatDone,
-  ChatMeta,
-  ChatStreamError,
+  ChatErrorPayload,
+  ChatStart,
   ChatStreamOptions,
   ChatStreamResult,
   FinishReason,
@@ -29,9 +30,13 @@ export function useChatStream(
 ): ChatStreamResult {
   const generating = useChatStore(selectIsGenerating(conversationId));
   const [starting, setStarting] = useState(false);
+  const [contextTruncated, setContextTruncated] = useState(false);
+  const [cooldownUntil, setCooldownUntil] = useState(0);
+  const [cooldownSeconds, setCooldownSeconds] = useState(0);
 
   const renderBufferRef = useRef("");
   const flushTimerRef = useRef<number | null>(null);
+  const previewUrlRef = useRef<string | null>(null);
   const assistantIdRef = useRef<string | null>(null);
   const tempAssistantIdRef = useRef<string | null>(null);
   const tempUserIdRef = useRef<string | null>(null);
@@ -42,10 +47,39 @@ export function useChatStream(
   const terminalRef = useRef(false);
   const startingRef = useRef(false);
   const mountedRef = useRef(true);
+  const cooldownUntilRef = useRef(0);
 
   useEffect(() => {
     conversationIdRef.current = conversationId;
   }, [conversationId]);
+
+  // 429/409 后的发送冷却倒计时
+  useEffect(() => {
+    if (!cooldownUntil) {
+      setCooldownSeconds(0);
+      return;
+    }
+    const update = () => {
+      const remaining = Math.max(
+        0,
+        Math.ceil((cooldownUntil - Date.now()) / 1000)
+      );
+      setCooldownSeconds(remaining);
+      if (remaining === 0) {
+        cooldownUntilRef.current = 0;
+        setCooldownUntil(0);
+      }
+    };
+    update();
+    const timer = window.setInterval(update, 500);
+    return () => window.clearInterval(timer);
+  }, [cooldownUntil]);
+
+  const applyCooldown = useCallback((seconds: number) => {
+    const until = Date.now() + seconds * 1000;
+    cooldownUntilRef.current = until;
+    setCooldownUntil(until);
+  }, []);
 
   const flush = useCallback(() => {
     const text = renderBufferRef.current;
@@ -123,10 +157,11 @@ export function useChatStream(
   const buildOptions = useCallback(
     (controller: AbortController): StreamOptions => ({
       signal: controller.signal,
-      onMeta: (meta: ChatMeta) => {
+      onStart: (start: ChatStart) => {
         const state = useChatStore.getState();
-        const cid = meta.conversationId;
+        const cid = start.conversationId;
         conversationIdRef.current = cid;
+        setContextTruncated(Boolean(start.contextTruncated));
 
         const tempUserId = tempUserIdRef.current;
         const tempAssistantId = tempAssistantIdRef.current;
@@ -135,7 +170,7 @@ export function useChatStream(
 
         if (tempUserId && tempUser) {
           state.removeMessage(cid, tempUserId);
-          state.upsertMessage(cid, { ...tempUser, id: meta.userMessageId });
+          state.upsertMessage(cid, { ...tempUser, id: start.userMessageId });
         }
         if (tempAssistantId) {
           const tempAssistant = messages?.get(tempAssistantId);
@@ -144,25 +179,27 @@ export function useChatStream(
           if (tempAssistant) {
             state.upsertMessage(cid, {
               ...tempAssistant,
-              id: meta.assistantMessageId,
+              id: start.messageId,
+              caseId: start.caseId ?? null,
             });
           }
         } else {
           state.upsertMessage(cid, {
-            id: meta.assistantMessageId,
+            id: start.messageId,
             conversationId: cid,
             role: "assistant",
             content: "",
             status: "pending",
             createdAt: nowIso(),
+            caseId: start.caseId ?? null,
           });
         }
 
-        assistantIdRef.current = meta.assistantMessageId;
+        assistantIdRef.current = start.messageId;
         state.registerStream({
-          assistantMessageId: meta.assistantMessageId,
+          assistantMessageId: start.messageId,
           conversationId: cid,
-          userMessageId: meta.userMessageId,
+          userMessageId: start.userMessageId,
           abortController: controller,
         });
       },
@@ -170,13 +207,14 @@ export function useChatStream(
       onDone: (result: ChatDone) => {
         finishStream("completed", { finishReason: result.finishReason });
       },
-      onError: (error: ChatStreamError) => {
+      onError: (payload: ChatErrorPayload) => {
+        const { code, message, details } = payload.error;
         finishStream("failed", {
-          finishReason: error.finishReason,
+          finishReason: details?.finishReason ?? "upstream_error",
           error: {
-            code: error.code,
-            message: error.message,
-            retryable: error.retryable,
+            code,
+            message,
+            retryable: Boolean(details?.retryable),
           },
         });
       },
@@ -201,6 +239,15 @@ export function useChatStream(
       }
 
       if (error instanceof ApiError) {
+        // 429 按 Retry-After 冷却；409 表示已有生成中消息，短暂禁用发送
+        if (error.status === 429) {
+          const retryAfter = Number(error.retryAfter ?? "");
+          applyCooldown(
+            Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : 5
+          );
+        } else if (error.status === 409) {
+          applyCooldown(3);
+        }
         const finishReason: FinishReason =
           error.status === 504 ? "timeout" : "upstream_error";
         const message =
@@ -210,7 +257,7 @@ export function useChatStream(
         finishStream("failed", {
           finishReason,
           error: {
-            code: error.code === 20001 ? "AUTH_REQUIRED" : String(error.code),
+            code: error.code,
             message,
             retryable: error.status >= 500 || error.status === 409 || error.status === 429,
           },
@@ -227,12 +274,19 @@ export function useChatStream(
         },
       });
     },
-    [finishStream]
+    [applyCooldown, finishStream]
   );
+
+  const revokePreview = useCallback(() => {
+    if (previewUrlRef.current === null) return;
+    URL.revokeObjectURL(previewUrlRef.current);
+    previewUrlRef.current = null;
+  }, []);
 
   const resetStreamState = useCallback(() => {
     flush();
     stopFlushTimer();
+    revokePreview();
     renderBufferRef.current = "";
     terminalRef.current = false;
     stoppedRef.current = false;
@@ -240,12 +294,19 @@ export function useChatStream(
     tempAssistantIdRef.current = null;
     tempUserIdRef.current = null;
     clientMessageIdRef.current = null;
-  }, [flush, stopFlushTimer]);
+    setContextTruncated(false);
+  }, [flush, revokePreview, stopFlushTimer]);
 
   const send = useCallback(
-    async (content: string) => {
+    async (content: string, sendOptions?: { mediaId?: string; file?: File }) => {
       const text = content.trim();
-      if (!text || startingRef.current) return;
+      if (
+        (!text && !sendOptions?.mediaId && !sendOptions?.file) ||
+        startingRef.current ||
+        cooldownUntilRef.current > Date.now()
+      ) {
+        return;
+      }
       startingRef.current = true;
       setStarting(true);
       resetStreamState();
@@ -274,6 +335,12 @@ export function useChatStream(
         tempAssistantIdRef.current = tempAssistantId;
         assistantIdRef.current = tempAssistantId;
 
+        // 有图片时先用本地预览地址占位，上传成功后再替换为 mediaId
+        const previewUrl = sendOptions?.file
+          ? URL.createObjectURL(sendOptions.file)
+          : null;
+        previewUrlRef.current = previewUrl;
+
         const createdAt = nowIso();
         const userMessage: Message = {
           id: tempUserId,
@@ -283,6 +350,8 @@ export function useChatStream(
           status: "completed",
           createdAt,
           clientMessageId,
+          mediaId: sendOptions?.mediaId ?? null,
+          mediaPreviewUrl: previewUrl,
         };
         const assistantMessage: Message = {
           id: tempAssistantId,
@@ -293,6 +362,7 @@ export function useChatStream(
           createdAt,
         };
 
+        // 乐观消息先落库到 store：点击发送后立刻展示用户消息与「思考中」占位
         const state = useChatStore.getState();
         state.upsertMessage(cid, userMessage);
         state.upsertMessage(cid, assistantMessage);
@@ -306,9 +376,58 @@ export function useChatStream(
           abortController: controller,
         });
 
+        let mediaId = sendOptions?.mediaId;
+        if (sendOptions?.file) {
+          try {
+            const media = await uploadImage(sendOptions.file);
+            mediaId = media.id;
+            const current = useChatStore
+              .getState()
+              .messagesByConversation.get(cid)
+              ?.get(tempUserId);
+            if (current) {
+              useChatStore.getState().upsertMessage(cid, {
+                ...current,
+                mediaId,
+                mediaPreviewUrl: null,
+              });
+            }
+            revokePreview();
+          } catch (cause) {
+            const current = useChatStore
+              .getState()
+              .messagesByConversation.get(cid)
+              ?.get(tempUserId);
+            if (current) {
+              useChatStore.getState().upsertMessage(cid, {
+                ...current,
+                mediaPreviewUrl: null,
+              });
+            }
+            revokePreview();
+            finishStream("failed", {
+              finishReason: "upstream_error",
+              error: {
+                code: "UPLOAD_FAILED",
+                message:
+                  cause instanceof Error ? cause.message : "图片上传失败，请重试",
+                retryable: true,
+              },
+            });
+            return;
+          }
+        }
+
+        // 上传期间被停止或页面已卸载：不再发起后端生成
+        if (stoppedRef.current || !mountedRef.current) return;
+
         await streamMessage(
           cid,
-          { clientMessageId, content: text },
+          {
+            clientMessageId,
+            content: text,
+            mediaId,
+          },
           buildOptions(controller)
         );
 
@@ -330,13 +449,22 @@ export function useChatStream(
         abortRef.current = null;
       }
     },
-    [buildOptions, finishStream, handleTransportError, options, resetStreamState]
+    [
+      buildOptions,
+      finishStream,
+      handleTransportError,
+      options,
+      resetStreamState,
+      revokePreview,
+    ]
   );
 
   const retry = useCallback(
     async (userMessageId: string) => {
       const cid = conversationIdRef.current;
-      if (!cid || startingRef.current) return;
+      if (!cid || startingRef.current || cooldownUntilRef.current > Date.now()) {
+        return;
+      }
       startingRef.current = true;
       setStarting(true);
       resetStreamState();
@@ -405,10 +533,10 @@ export function useChatStream(
     }
     state.removeStream(aid);
 
-    // 先等服务端写入取消标记（最多 2 秒），再中断请求；
-    // 即使取消失败也会 abort，服务端最差落 interrupted，不会永久挂起
+    // 先等服务端写入停止标记（最多 2 秒），再中断请求；
+    // 即使停止失败也会 abort，服务端最差落 interrupted，不会永久挂起
     if (!aid.startsWith("local_")) {
-      await cancelMessage(aid);
+      await stopMessage(aid);
     }
     abortRef.current?.abort();
     void refreshConversation(cid);
@@ -422,12 +550,18 @@ export function useChatStream(
         window.clearInterval(flushTimerRef.current);
         flushTimerRef.current = null;
       }
+      if (previewUrlRef.current !== null) {
+        URL.revokeObjectURL(previewUrlRef.current);
+        previewUrlRef.current = null;
+      }
       abortRef.current?.abort();
     };
   }, []);
 
   return {
     generating: generating || starting,
+    contextTruncated,
+    cooldownSeconds,
     send,
     stop,
     retry,

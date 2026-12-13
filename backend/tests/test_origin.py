@@ -1,3 +1,5 @@
+"""来源校验（CSRF）与客户端 IP 获取逻辑的单元测试。"""
+
 import pytest
 from starlette.requests import Request
 
@@ -92,9 +94,7 @@ def test_client_ip_ignores_forwarded_header_by_default():
 
 
 def test_client_ip_uses_forwarded_header_when_trusted():
-    request = make_request(
-        headers={"x-forwarded-for": "198.51.100.7, 10.0.0.1"}
-    )
+    request = make_request(headers={"x-forwarded-for": "198.51.100.7, 10.0.0.1"})
 
     settings = make_settings(trust_proxy_headers=True)
 

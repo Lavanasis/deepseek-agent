@@ -1,3 +1,5 @@
+"""会话领域逻辑：7 天滑动过期 + 30 天绝对过期，仅依赖 SessionStore 契约。"""
+
 from datetime import datetime, timedelta, timezone
 from typing import Callable
 

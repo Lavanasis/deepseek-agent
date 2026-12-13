@@ -1,3 +1,5 @@
+"""会话数据模型与仓储契约，所有查询都必须携带 user_id 防止越权。"""
+
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
@@ -12,6 +14,8 @@ class Conversation:
     last_message_at: datetime | None
     created_at: datetime
     updated_at: datetime
+    # 当前会话绑定的检测 case；一个会话最多一个 case
+    case_id: str | None = None
 
 
 class ConversationRepository(Protocol):
