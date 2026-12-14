@@ -5,6 +5,8 @@
 > 参考工程：EchoMind（多 Agent 客服系统）
 > 当前状态：仅算法 1 可用；一个 conversation 最多对应一个 case；本期只实现单算法决策，预留算法 2 融合接口
 
+> 2026-12-14 变更：`cases.status` 收敛为 `analyzing / ready / failed`（创建即 analyzing，取消 registered）；报告不再返回 `mediaId / evidenceIds / basis`；`GET /evidence/{id}` 已下线，证据仅供 Agent 追问上下文使用。
+
 ---
 
 ## 1. 背景与目标
@@ -332,7 +334,7 @@ EvidenceBuilder（确定性代码）
   "case_id": "c_01H9A...",
   "conversation_id": "conv_123",
   "media_id": "m_01H8Z...",
-  "status": "registered | analyzing | ready | failed",
+  "status": "analyzing | ready | failed",
   "preprocess": {
     "face_crop_box": [120, 80, 420, 430],
     "scale": 1.5,

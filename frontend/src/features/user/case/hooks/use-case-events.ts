@@ -31,9 +31,7 @@ export function useCaseEvents(caseId: string, options: Options): void {
       signal: controller.signal,
       afterSeq,
       onMessage: (payload) => {
-        if (payload.type === "progress") {
-          store.appendProgress(caseId, payload);
-        }
+        store.appendProgress(caseId, payload);
       },
       onDone: () => {
         onTerminal();

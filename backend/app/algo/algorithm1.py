@@ -77,6 +77,12 @@ def _parse_output(data: dict, fallback_version: str) -> AlgoOutput:
     heatmap_stats = data.get("heatmap_stats")
     if not isinstance(heatmap_stats, dict):
         heatmap_stats = None
+    heads = data.get("heads")
+    if not isinstance(heads, dict):
+        heads = None
+    flip_prob = data.get("flip_prob")
+    if not isinstance(flip_prob, int | float) or not 0.0 <= float(flip_prob) <= 1.0:
+        flip_prob = None
 
     return AlgoOutput(
         algorithm_id=str(data.get("algorithm_id") or "algo_a"),
@@ -92,5 +98,7 @@ def _parse_output(data: dict, fallback_version: str) -> AlgoOutput:
         heatmap_png_b64=data.get("heatmap_png_b64"),
         face_crop_png_b64=data.get("face_crop_png_b64"),
         face_crop=data.get("face_crop"),
+        heads=heads,
+        flip_prob=float(flip_prob) if flip_prob is not None else None,
         latency_ms=float(data.get("latency_ms") or 0.0),
     )

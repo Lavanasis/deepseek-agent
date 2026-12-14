@@ -33,7 +33,6 @@ class PreparedDetection:
     user_message: Message
     assistant_message: Message
     case_id: str
-    case_status: str
     replay: bool = False
 
 
@@ -87,7 +86,6 @@ class DetectionChatService:
                 user_message=existing,
                 assistant_message=assistant,
                 case_id=case.id,
-                case_status=case.status,
                 replay=True,
             )
 
@@ -150,7 +148,6 @@ class DetectionChatService:
             user_message=user_message,
             assistant_message=assistant_message,
             case_id=case.id,
-            case_status=case.status,
         )
 
     async def stream(

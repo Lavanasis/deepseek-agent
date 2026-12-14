@@ -16,6 +16,11 @@ import cv2
 import numpy as np
 
 os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "True")
+# 人脸检测器权重固定放在项目内，避免写入用户目录失败或污染全局缓存
+os.environ.setdefault(
+    "TORCH_HOME",
+    str(Path(__file__).resolve().parents[1] / ".cache" / "torch"),
+)
 
 try:
     import torch
@@ -93,7 +98,13 @@ class FaceCropper:
         )
         self.scale = scale
         self.output_size = output_size
-        self.fa = FaceAlignment(_resolve_landmarks_type(), device=self.device)
+        self.fa = FaceAlignment(
+            _resolve_landmarks_type(),
+            device=self.device,
+            # Windows 无 MSVC 编译器时 torch.compile 会在首次 forward 抛错，
+            # 这里显式使用 eager，结果与编译模式一致。
+            compile=False,
+        )
 
     def crop_image(self, image: np.ndarray) -> FaceCropResult | None:
         """从 BGR 图像中裁剪最大人脸；未检测到返回 None。"""

@@ -14,12 +14,9 @@ def _import_model_module() -> ModuleType:
     if root not in sys.path:
         sys.path.insert(0, root)
 
-    # TODO(权重替换): 当前为临时测试网络，用于加载仓库现有 model_best.pth
-    # （ResNet34 + DenseNet161 + MobileNetV3-Large + EfficientNet-B0）。
-    # 论文模型对应 models.MI_Net_cnn（ResNet34 + ResNeXt101 + ResNet50 + ConvNeXt-Tiny），
-    # 拿到与论文一致的 checkpoint 后，请改回：
-    # from models.MI_Net_cnn import MI_Net  # noqa: PLC0415
-    from models.MI_Net_mixed import MI_Net  # noqa: PLC0415
+    # 当前使用 MI_Net_original（4 × ResNet34），与
+    # weights/model_best_FF++C23_baseline.pth 等基线 checkpoint 对齐。
+    from models.MI_Net_original import MI_Net  # noqa: PLC0415
 
     return MI_Net
 
@@ -38,10 +35,10 @@ def load_model(settings: ServiceSettings):
     result = model.load_state_dict(state_dict, strict=False)
     if result.missing_keys or result.unexpected_keys:
         raise RuntimeError(
-            "权重与 MI_Net_cnn 结构不匹配："
+            "权重与 MI_Net_original 结构不匹配："
             f"缺少 {len(result.missing_keys)} 个参数、"
             f"多余 {len(result.unexpected_keys)} 个参数；"
-            "请使用四骨干为 ResNet34 / ResNeXt101 / ResNet50 / ConvNeXt-Tiny 的 checkpoint"
+            "请使用 4 × ResNet34 的 MI_Net_original checkpoint"
         )
     model.to(settings.device)
     model.eval()

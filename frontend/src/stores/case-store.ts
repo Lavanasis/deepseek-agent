@@ -5,15 +5,13 @@ import type {
   CaseErrorPayload,
   CaseProgressEvent,
 } from "@/types/user/case";
-import type { Evidence } from "@/types/user/evidence";
+
 interface CaseState {
   cases: Map<string, CaseDetail>;
-  evidences: Map<string, Evidence>;
   progress: Map<string, CaseProgressEvent[]>;
   errors: Map<string, CaseErrorPayload["error"]>;
 
   upsertDetail: (detail: CaseDetail) => void;
-  upsertEvidence: (evidence: Evidence) => void;
   appendProgress: (caseId: string, event: CaseProgressEvent) => void;
   setError: (caseId: string, error: CaseErrorPayload["error"] | null) => void;
   resetCase: (caseId: string) => void;
@@ -32,18 +30,12 @@ function withMapEntry<T>(
 
 export const useCaseStore = create<CaseState>((set) => ({
   cases: new Map(),
-  evidences: new Map(),
   progress: new Map(),
   errors: new Map(),
 
   upsertDetail: (detail) =>
     set((state) => ({
       cases: withMapEntry(state.cases, detail.case.id, detail),
-    })),
-
-  upsertEvidence: (evidence) =>
-    set((state) => ({
-      evidences: withMapEntry(state.evidences, evidence.id, evidence),
     })),
 
   appendProgress: (caseId, event) =>
@@ -81,7 +73,6 @@ export const useCaseStore = create<CaseState>((set) => ({
   clear: () =>
     set({
       cases: new Map(),
-      evidences: new Map(),
       progress: new Map(),
       errors: new Map(),
     }),

@@ -94,7 +94,6 @@ def _build_detection_service(session, settings: Settings) -> DetectionChatServic
         conversations,
         media,
         cases,
-        PostgresEvidenceRepository(session),
         PostgresCaseReportRepository(session),
     )
     return DetectionChatService(
@@ -131,7 +130,8 @@ def _send_detection(
         )
 
     runtime = get_runtime()
-    if not prepared.replay or prepared.case_status == "registered":
+    # 同一幂等键的重放只回放已有结果，不重复投递任务
+    if not prepared.replay:
         try:
             runtime.queue.submit(prepared.case_id)
         except AppError as exc:

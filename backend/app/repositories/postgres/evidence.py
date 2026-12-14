@@ -9,7 +9,6 @@ from sqlmodel import Session, select
 from app.db.models import (
     CaseEventTable,
     CaseReportTable,
-    CaseTable,
     EvidenceTable,
     to_utc,
 )
@@ -119,18 +118,6 @@ class PostgresEvidenceRepository:
             .order_by(EvidenceTable.created_at.asc(), EvidenceTable.id.asc())
         )
         return [_to_evidence(row) for row in self._session.exec(statement).all()]
-
-    def get_for_user(self, evidence_id: str, user_id: str) -> Evidence | None:
-        statement = (
-            select(EvidenceTable)
-            .join(CaseTable, CaseTable.id == EvidenceTable.case_id)
-            .where(
-                EvidenceTable.id == evidence_id,
-                CaseTable.user_id == user_id,
-            )
-        )
-        row = self._session.exec(statement).first()
-        return _to_evidence(row) if row else None
 
 
 class PostgresCaseEventRepository:

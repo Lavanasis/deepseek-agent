@@ -9,7 +9,7 @@ import type {
   CaseDoneEvent,
   CaseErrorPayload,
   CaseEventHandlers,
-  CaseMessagePayload,
+  CaseProgressEvent,
 } from "@/types/user/case";
 
 /** 订阅 case 事件：POST + SSE，支持 afterSeq 断线续传。 */
@@ -49,7 +49,7 @@ export async function streamCaseEvents(
       try {
         const payload = JSON.parse(event.data);
         if (event.event === "message") {
-          options.onMessage(payload as CaseMessagePayload);
+          options.onMessage(payload as CaseProgressEvent);
         } else if (event.event === "done") {
           options.onDone(payload as CaseDoneEvent);
         } else if (event.event === "error") {

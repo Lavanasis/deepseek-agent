@@ -1,5 +1,6 @@
 """case 追问分支：只替换上下文，不改动普通对话行为。"""
 
+import re
 from dataclasses import replace
 
 from app.agent.case_context_builder import build_case_system_prompt
@@ -8,6 +9,16 @@ from app.core.errors import AppError, ErrorCode
 from app.repositories.cases import CaseRepository
 from app.repositories.evidence import CaseReportRepository, EvidenceRepository
 from app.services.message_service import PreparedReply
+
+# 只有用户明确要数字时，才把原始技术指标注入上下文
+TECHNICAL_QUESTION_PATTERN = re.compile(
+    r"具体|数值|数字|多少|均值|平均值|最大值|占比|比例|"
+    r"logits|分支|head|量化表|模型内部|几个判断|内部指标"
+)
+
+
+def _wants_technical_detail(text: str) -> bool:
+    return bool(TECHNICAL_QUESTION_PATTERN.search(text))
 
 
 class CaseChatService:
@@ -52,6 +63,7 @@ class CaseChatService:
             case=case,
             report=report,
             evidences=evidences,
+            include_technical=_wants_technical_detail(text),
         )
         return replace(
             prepared,

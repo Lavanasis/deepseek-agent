@@ -72,8 +72,6 @@ class EvidenceRepository(Protocol):
 
     def list_for_case(self, case_id: str) -> list[Evidence]: ...
 
-    def get_for_user(self, evidence_id: str, user_id: str) -> Evidence | None: ...
-
 
 class CaseEventRepository(Protocol):
     def append(

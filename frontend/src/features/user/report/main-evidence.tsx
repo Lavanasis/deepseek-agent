@@ -24,7 +24,7 @@ export function MainEvidence({ caseItem, report }: MainEvidenceProps) {
         verdict={report.decision.verdict}
         prob={report.decision.prob}
       />
-      <HeatmapCard />
+      <HeatmapCard caseId={caseItem.id} />
     </section>
   );
 }

@@ -14,7 +14,8 @@ class MI_Net(nn.Module):
         self.region_models = []
         for i in range(num_regions):
             if model == 'resnet':
-                layer = resnet34(pretrained=True)
+                # 训练好的 checkpoint 会覆盖全部参数，无需再下载 ImageNet 预训练权重
+                layer = resnet34(pretrained=False)
             elif model == 'mobilenet':
                 layer = MobileNetV1()
             elif model == 'efficientnet':
@@ -29,7 +30,11 @@ class MI_Net(nn.Module):
             # 提取每个 region_model 的最后一层（用于可视化）
             if model == 'resnet':
                 region_model = getattr(self, layer_name)  # 获取当前 region_model
-                setattr(self, f'region_{i+1}_layer', region_model.layer4[-1])  # 存储最后一层
+                # 仅作为 Grad-CAM 的层引用，不重复注册为子模块，
+                # 避免 state_dict 里出现 region_i_layer.* 的重复权重键。
+                object.__setattr__(
+                    self, f'region_{i+1}_layer', region_model.layer4[-1]
+                )
             # if model == 'resnet':
             #     region_1 = getattr(self, 'region_model1')
             #     self.region_1_layer = region_1.layer4[-1]

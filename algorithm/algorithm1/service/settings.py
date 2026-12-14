@@ -5,9 +5,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 ALGORITHM_ROOT = Path(__file__).resolve().parents[1]
-# TODO(权重替换): 临时使用仓库现有 model_best.pth 做端到端联调；
-# 该权重与论文四骨干不一致，正式使用前必须替换为 MI_Net_cnn 对应的 checkpoint。
-DEFAULT_WEIGHTS_PATH = ALGORITHM_ROOT / "weights" / "model_best.pth"
+# MI_Net_original（4 × ResNet34）基线权重；其他同结构 checkpoint 可通过
+# ALGO_WEIGHTS_PATH 覆盖（如 model_best_FF++LQ.pth）。
+DEFAULT_WEIGHTS_PATH = (
+    ALGORITHM_ROOT / "weights" / "model_best_FF++C23_baseline.pth"
+)
 
 
 @dataclass(frozen=True)

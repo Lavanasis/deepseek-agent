@@ -1,4 +1,9 @@
-import { Card, CardContent } from "@/components/ui/card";
+import {
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
 import { Limitations } from "@/features/user/report/limitations";
 import { ProbabilityGauge } from "@/features/user/report/probability-gauge";
 import { VerdictBadge } from "@/features/user/report/verdict-badge";
@@ -10,7 +15,10 @@ export function ReportHero({ report }: { report: CaseReport }) {
 
   return (
     <Card>
-      <CardContent className="space-y-4 p-5">
+      <CardHeader>
+        <CardTitle>判定结果</CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-4 p-5 pt-0">
         <VerdictBadge verdict={decision.verdict} />
 
         <div className="flex flex-wrap items-end gap-x-3 gap-y-1">
@@ -24,6 +32,15 @@ export function ReportHero({ report }: { report: CaseReport }) {
           prob={decision.prob}
           threshold={decision.threshold}
         />
+
+        {report.insight && (
+          <div className="space-y-1 text-xs leading-relaxed text-muted-foreground">
+            <p>{report.insight.marginText}</p>
+            {report.insight.marginDirection !== "inside" && (
+              <p>距离判定线越远，结论通常越稳定。</p>
+            )}
+          </div>
+        )}
 
         <p className="line-clamp-2 text-xs leading-relaxed text-muted-foreground">
           {report.confidenceNote}

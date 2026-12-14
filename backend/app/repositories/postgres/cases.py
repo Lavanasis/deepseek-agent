@@ -71,7 +71,7 @@ class PostgresCaseRepository:
             conversation_id=conversation_id,
             user_id=user_id,
             media_id=media_id,
-            status="registered",
+            status="analyzing",
             created_at=now,
             updated_at=now,
         )

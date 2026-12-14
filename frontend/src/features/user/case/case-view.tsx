@@ -17,7 +17,7 @@ import {
 } from "@/stores/case-store";
 
 export function CaseView({ caseId }: { caseId: string }) {
-  const { detail, evidences, loading, error, reload } = useCase(caseId);
+  const { detail, loading, error, reload } = useCase(caseId);
   const progress = useCaseStore(selectCaseProgress(caseId));
   const caseError = useCaseStore(selectCaseError(caseId));
 
@@ -26,8 +26,7 @@ export function CaseView({ caseId }: { caseId: string }) {
   }, [reload]);
 
   // 报告已完成时不再建立事件流，避免多余的 SSE 订阅（以及被浏览器记为「已取消」）
-  const analyzing =
-    detail?.case.status === "registered" || detail?.case.status === "analyzing";
+  const analyzing = detail?.case.status === "analyzing";
 
   useCaseEvents(caseId, { onTerminal: handleTerminal, enabled: analyzing });
 
@@ -75,12 +74,11 @@ export function CaseView({ caseId }: { caseId: string }) {
 
           {!analyzing && !failed && report && (
             <>
-              <ReportView
-                caseItem={caseItem}
-                report={report}
-                evidences={evidences}
+              <ReportView caseItem={caseItem} report={report} />
+              <CaseChatPanel
+                conversationId={caseItem.conversationId}
+                suggestedQuestions={report.suggestedQuestions}
               />
-              <CaseChatPanel conversationId={caseItem.conversationId} />
             </>
           )}
 

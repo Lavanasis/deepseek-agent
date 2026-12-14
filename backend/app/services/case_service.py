@@ -3,12 +3,7 @@
 from app.core.errors import AppError, ErrorCode
 from app.repositories.cases import Case, CaseAlreadyExists, CaseRepository
 from app.repositories.conversations import ConversationRepository
-from app.repositories.evidence import (
-    CaseReport,
-    CaseReportRepository,
-    Evidence,
-    EvidenceRepository,
-)
+from app.repositories.evidence import CaseReport, CaseReportRepository
 from app.repositories.media import MediaRepository
 
 
@@ -18,13 +13,11 @@ class CaseService:
         conversations: ConversationRepository,
         media: MediaRepository,
         cases: CaseRepository,
-        evidences: EvidenceRepository,
         reports: CaseReportRepository,
     ) -> None:
         self._conversations = conversations
         self._media = media
         self._cases = cases
-        self._evidences = evidences
         self._reports = reports
 
     def create(self, user_id: str, conversation_id: str, media_id: str) -> Case:
@@ -65,8 +58,7 @@ class CaseService:
 
     def get_detail(
         self, user_id: str, case_id: str
-    ) -> tuple[Case, CaseReport | None, list[Evidence]]:
+    ) -> tuple[Case, CaseReport | None]:
         case = self.get_or_404(user_id, case_id)
         report = self._reports.get(case.id)
-        evidences = self._evidences.list_for_case(case.id)
-        return case, report, evidences
+        return case, report

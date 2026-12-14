@@ -3,6 +3,8 @@
 权重接入前以 fake 模式提供稳定输出；接入后设置 ALGO_WEIGHTS_PATH 即生效。
 """
 
+import logging
+
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 
@@ -10,6 +12,8 @@ from .adapter import Algorithm1Inference, FaceNotFound
 from .preprocessing import ImageDecodeError
 from .schemas import InferRequest, InferResponse
 from .settings import settings
+
+logger = logging.getLogger(__name__)
 
 app = FastAPI(title="人脸鉴伪算法 1 推理服务", version=settings.version)
 engine = Algorithm1Inference(settings)
@@ -41,5 +45,6 @@ def infer(payload: InferRequest):
     except FaceNotFound:
         return _error(422, "FACE_NOT_FOUND", "未检测到清晰人脸")
     except Exception:
+        logger.exception("算法推理失败")
         return _error(503, "ALGORITHM_UNAVAILABLE", "算法服务暂不可用")
     return InferResponse(**result)

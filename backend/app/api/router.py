@@ -5,7 +5,6 @@ from fastapi import APIRouter
 from app.api.routes import (
     cases,
     conversations,
-    evidence,
     health,
     media,
     messages,
@@ -21,4 +20,3 @@ api_router.include_router(conversations.router)
 api_router.include_router(messages.router)
 api_router.include_router(media.router)
 api_router.include_router(cases.router)
-api_router.include_router(evidence.router)

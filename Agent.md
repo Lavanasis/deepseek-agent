@@ -208,13 +208,12 @@
 | GET | `/api/v1/media/{mediaId}` | 200 | 媒体元数据与接入状态 |
 | GET | `/api/v1/media/{mediaId}/content` | 200 | 返回媒体二进制，不使用 JSON 信封 |
 | POST | `/api/v1/conversations/{conversationId}/cases` | 202 + `Location` | body `{ "mediaId": "..." }`；已有 case 返回 409 |
-| GET | `/api/v1/cases/{caseId}` | 200 | case、报告与证据 ID |
+| GET | `/api/v1/cases/{caseId}` | 200 | case 与报告 |
 | POST | `/api/v1/cases/{caseId}/events` | 200 | SSE，事件仅 `message / done / error` |
-| GET | `/api/v1/evidence/{evidenceId}` | 200 | 单条证据详情 |
 
 约定：
 
-- `POST /cases/{caseId}/events` 支持 `Last-Event-ID` 头或 `afterSeq` query 续传；`message` 事件用 `type` 区分 `progress / evidence_added`。
+- `POST /cases/{caseId}/events` 支持 `Last-Event-ID` 头或 `afterSeq` query 续传；`message` 事件当前仅包含 `progress`。
 - 媒体上传对同一用户按 `sha256` 去重，重复上传复用 `mediaId`。
 - case 创建具备幂等键（`Idempotency-Key`）+ `conversation_id` 唯一约束 + 状态机三重保障。
 - 视频直链（`POST /media/video-urls`）属于 P3，本期不开放，调用返回 404。

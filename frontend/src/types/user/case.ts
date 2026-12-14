@@ -1,13 +1,16 @@
 /** Case、报告、判定与 SSE 事件类型：与后端 `schemas/case.py` 对齐。 */
 
-export type CaseStatus = "registered" | "analyzing" | "ready" | "failed";
+export type CaseStatus = "analyzing" | "ready" | "failed";
 export type Verdict = "fake" | "real" | "inconclusive";
 export type DecisionMode = "single" | "fusion";
 
 export interface CasePreprocess {
-  faceCropBox?: number[];
+  /** 算法 1 实际裁剪框 [left, top, right, bottom]，与后端 preprocess 字段同名。 */
+  box?: number[];
   scale?: number;
-  outputSize?: number[];
+  output_size?: number[];
+  face_crop_uri?: string;
+  heatmap_uri?: string;
 }
 
 export interface DetectionCase {
@@ -38,9 +41,42 @@ export interface Decision {
   mode: DecisionMode;
   prob: number;
   threshold: number;
+  /** 真实判定线；旧报告缺失时按 0.30 处理 */
+  realThreshold?: number;
   verdict: Verdict;
   agreement?: number | null;
   algorithmIds: string[];
+}
+
+export type MarginDirection = "above" | "below" | "inside";
+export type HeatFocusLevel = "scattered" | "focused" | "widespread";
+
+export interface ReportInsight {
+  summary: string;
+  marginText: string;
+  marginDirection: MarginDirection;
+}
+
+export interface FingerprintAlgorithm {
+  id: string;
+  name: string;
+  version: string;
+  latencyMs: number;
+}
+
+export interface ReportFingerprint {
+  caseId: string;
+  sha256: string;
+  fileSizeBytes: number;
+  width?: number | null;
+  height?: number | null;
+  faceAreaRatio?: number | null;
+  software?: string | null;
+  make?: string | null;
+  model?: string | null;
+  fileFormat?: string | null;
+  algorithms: FingerprintAlgorithm[];
+  generatedAt: string;
 }
 
 export interface TimelineSegment {
@@ -52,46 +88,34 @@ export interface TimelineSegment {
 
 export interface CaseReport {
   caseId: string;
-  mediaId: string;
   status: "ready" | "failed";
   algorithms: AlgorithmResult[];
   decision: Decision;
   timeline: TimelineSegment[];
-  evidenceIds: string[];
   confidenceNote: string;
   limitations: string[];
   generatedAt: string;
+  /** 以下为新增可选字段，旧报告缺失时按隐藏处理 */
+  insight?: ReportInsight | null;
+  heatFocusLevel?: HeatFocusLevel | null;
+  consistency?: { headsAgree: boolean } | null;
+  stability?: { stable: boolean } | null;
+  suggestedQuestions?: string[];
+  fingerprint?: ReportFingerprint | null;
 }
 
 export interface CaseDetail {
   case: DetectionCase;
   report: CaseReport | null;
-  evidenceIds: string[];
 }
 
-/** `message` 事件按 type 区分进度与新增证据。 */
+/** `message` 事件：当前只有分析进度。 */
 export interface CaseProgressEvent {
   type: "progress";
   stage: string;
   percent?: number;
   message?: string;
 }
-
-export interface CaseEvidenceAddedEvent {
-  type: "evidence_added";
-  evidenceId: string;
-  evidenceType: string;
-}
-
-export interface CaseTokenEvent {
-  type: "token";
-  text: string;
-}
-
-export type CaseMessagePayload =
-  | CaseProgressEvent
-  | CaseEvidenceAddedEvent
-  | CaseTokenEvent;
 
 export interface CaseDoneEvent {
   caseId: string;
@@ -109,7 +133,7 @@ export interface CaseErrorPayload {
 export interface CaseEventHandlers {
   signal: AbortSignal;
   afterSeq?: number;
-  onMessage: (payload: CaseMessagePayload) => void;
+  onMessage: (payload: CaseProgressEvent) => void;
   onDone: (payload: CaseDoneEvent) => void;
   onError: (payload: CaseErrorPayload) => void;
 }

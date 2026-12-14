@@ -17,6 +17,10 @@ class AlgoOutput:
     heatmap_png_b64: str | None = None
     face_crop_png_b64: str | None = None
     face_crop: dict | None = None
+    # 模型内部一致性（final / baseline / leave-one-out 头），只给 Agent 用
+    heads: dict | None = None
+    # 水平翻转后的伪造概率，用于判定稳定度；缺失表示算法未提供
+    flip_prob: float | None = None
     latency_ms: float = 0.0
     extra: dict = field(default_factory=dict)
 

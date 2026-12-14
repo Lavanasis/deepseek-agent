@@ -11,14 +11,13 @@ const STATUS_MAP: Record<
   CaseStatus,
   { label: string; variant: "default" | "secondary" | "success" | "destructive" }
 > = {
-  registered: { label: "排队中", variant: "secondary" },
   analyzing: { label: "分析中", variant: "default" },
   ready: { label: "已完成", variant: "success" },
   failed: { label: "分析失败", variant: "destructive" },
 };
 
 export function CaseHeader({ caseItem }: { caseItem: DetectionCase }) {
-  const status = STATUS_MAP[caseItem.status] ?? STATUS_MAP.registered;
+  const status = STATUS_MAP[caseItem.status] ?? STATUS_MAP.analyzing;
 
   return (
     <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border/70 bg-card/70 px-4 py-3 backdrop-blur sm:px-6">

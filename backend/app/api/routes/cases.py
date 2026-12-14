@@ -15,10 +15,7 @@ from app.deps.providers import get_idempotency_registry
 from app.jobs.runtime import get_runtime
 from app.repositories.postgres.cases import PostgresCaseRepository
 from app.repositories.postgres.conversations import PostgresConversationRepository
-from app.repositories.postgres.evidence import (
-    PostgresCaseReportRepository,
-    PostgresEvidenceRepository,
-)
+from app.repositories.postgres.evidence import PostgresCaseReportRepository
 from app.repositories.postgres.media import PostgresMediaRepository
 from app.repositories.users import User
 from app.schemas.case import (
@@ -45,7 +42,6 @@ def _build_service(session) -> CaseService:
         PostgresConversationRepository(session),
         PostgresMediaRepository(session),
         PostgresCaseRepository(session),
-        PostgresEvidenceRepository(session),
         PostgresCaseReportRepository(session),
     )
 
@@ -98,7 +94,7 @@ def create_case(
     try:
         runtime.queue.submit(case.id)
     except AppError as exc:
-        # 队列满时把 case 收敛为 failed，避免任务永久停在 registered
+        # 队列满时把 case 收敛为 failed，避免任务永久停在 analyzing
         with session_scope() as session:
             PostgresCaseRepository(session).mark_status(
                 case.id,
@@ -123,14 +119,10 @@ def get_case(
     user: User = Depends(get_current_user),
     session=Depends(get_db_session),
 ) -> DataResponse[CaseDetailOut]:
-    case, report, evidences = _build_service(session).get_detail(user.id, case_id)
+    case, report = _build_service(session).get_detail(user.id, case_id)
     report_out = ReportOut.model_validate(report.report) if report else None
     return DataResponse[CaseDetailOut](
-        data=CaseDetailOut(
-            case=case_to_out(case),
-            report=report_out,
-            evidence_ids=[evidence.id for evidence in evidences],
-        )
+        data=CaseDetailOut(case=case_to_out(case), report=report_out)
     )
 
 
@@ -152,6 +144,29 @@ def get_case_face_crop(
     path = storage.artifact_path(str(uri))
     if not path.is_file():
         raise AppError(404, ErrorCode.RESOURCE_NOT_FOUND, "人脸裁剪图不存在")
+    return FileResponse(
+        path, media_type="image/png", headers=NO_STORE_HEADERS
+    )
+
+
+@router.get("/cases/{case_id}/heatmap")
+def get_case_heatmap(
+    case_id: str,
+    user: User = Depends(get_current_user),
+    settings: Settings = Depends(get_settings),
+    session=Depends(get_db_session),
+) -> FileResponse:
+    """返回算法 1 的 Grad-CAM 热力图（已叠加在裁剪人脸上）。"""
+    case = _build_service(session).get_or_404(user.id, case_id)
+    uri = (case.preprocess or {}).get("heatmap_uri")
+    if not uri:
+        raise AppError(
+            404, ErrorCode.RESOURCE_NOT_FOUND, "本次检测没有生成热力图"
+        )
+    storage = LocalStorage(settings.media_dir, settings.artifact_dir)
+    path = storage.artifact_path(str(uri))
+    if not path.is_file():
+        raise AppError(404, ErrorCode.RESOURCE_NOT_FOUND, "热力图不存在")
     return FileResponse(
         path, media_type="image/png", headers=NO_STORE_HEADERS
     )

@@ -21,7 +21,6 @@ from app.repositories.postgres.media import PostgresMediaRepository
 from app.schemas.case import (
     done_event,
     error_event,
-    evidence_added_event,
     progress_event,
 )
 from app.services.case_event_broker import CaseEventBroker
@@ -95,6 +94,18 @@ class AnalysisService:
             except Exception:
                 logger.exception("人脸裁剪图落盘失败 case_id=%s", case_id)
 
+        heatmap_uri = None
+        heatmap_png_b64 = outputs[0].heatmap_png_b64
+        if heatmap_png_b64:
+            try:
+                heatmap_uri = self._storage.save_artifact(
+                    f"cases/{case_id}/heatmap.png",
+                    base64.b64decode(heatmap_png_b64),
+                )
+                preprocess["heatmap_uri"] = heatmap_uri
+            except Exception:
+                logger.exception("热力图落盘失败 case_id=%s", case_id)
+
         with session_scope() as session:
             PostgresCaseRepository(session).update_preprocess(
                 case_id, preprocess=preprocess
@@ -107,11 +118,10 @@ class AnalysisService:
         drafts = self._evidence_builder.build(
             media, outputs, fake_threshold=self._settings.fake_threshold
         )
-        evidence_ids: list[str] = []
         with session_scope() as session:
             repository = PostgresEvidenceRepository(session)
             for draft in drafts:
-                evidence = repository.create(
+                repository.create(
                     case_id=case_id,
                     media_id=media.id,
                     source=draft.source,
@@ -126,18 +136,15 @@ class AnalysisService:
                     window_start=None,
                     window_end=None,
                     frame_ts_ms=None,
-                    artifact_uri=None,
+                    artifact_uri=(
+                        heatmap_uri if draft.type == "heatmap_metric" else None
+                    ),
                     text=draft.text,
                 )
-                evidence_ids.append(evidence.id)
 
         self._broker.publish(
             case_id, "message", progress_event("evidence", percent=75)
         )
-        for evidence_id, draft in zip(evidence_ids, drafts, strict=True):
-            self._broker.publish(
-                case_id, "message", evidence_added_event(evidence_id, draft.type)
-            )
 
         decision = self._policy.decide(
             outputs,
@@ -151,8 +158,8 @@ class AnalysisService:
             media=media,
             outputs=outputs,
             decision=decision,
-            evidence_ids=evidence_ids,
             fake_threshold=self._settings.fake_threshold,
+            real_threshold=self._settings.real_threshold,
         )
 
         with session_scope() as session:

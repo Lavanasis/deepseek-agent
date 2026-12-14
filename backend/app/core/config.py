@@ -81,7 +81,8 @@ class Settings(BaseSettings):
     algo_a_mode: str = "fake"
     algo_a_endpoint: str = "http://127.0.0.1:9001"
     algo_a_version: str = "v1.0.0"
-    algo_a_timeout_s: float = 30
+    # CPU 首次推理包含 470MB 权重加载，给足超时，避免误判为算法不可用
+    algo_a_timeout_s: float = 120
     algo_a_max_failures: int = 3
     algo_a_circuit_cooldown_s: int = 30
 

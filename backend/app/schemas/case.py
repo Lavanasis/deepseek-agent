@@ -40,9 +40,53 @@ class DecisionOut(CamelModel):
     mode: str
     prob: float
     threshold: float
+    # 真实判定线：旧报告没有该字段时回退 0.30
+    real_threshold: float = 0.30
     verdict: str
     agreement: float | None = None
     algorithm_ids: list[str]
+
+
+class InsightOut(CamelModel):
+    """结论解读：只放用户能看懂的话，不放原始统计值。"""
+
+    summary: str
+    margin_text: str
+    margin_direction: str
+
+
+class FingerprintAlgorithmOut(CamelModel):
+    id: str
+    name: str
+    version: str
+    latency_ms: float
+
+
+class FingerprintOut(CamelModel):
+    """可复现信息：文件指纹与算法版本，供页脚展示。"""
+
+    case_id: str
+    sha256: str
+    file_size_bytes: int
+    width: int | None = None
+    height: int | None = None
+    face_area_ratio: float | None = None
+    software: str | None = None
+    make: str | None = None
+    model: str | None = None
+    file_format: str | None = None
+    algorithms: list[FingerprintAlgorithmOut] = Field(default_factory=list)
+    generated_at: datetime
+
+
+class TechnicalOut(CamelModel):
+    """技术细节：只给 Agent 追问使用，前端禁止渲染。"""
+
+    heatmap_stats: dict | None = None
+    logits: list[float] | None = None
+    heads: dict | None = None
+    stability: dict | None = None
+    jpeg: dict | None = None
 
 
 class TimelineSegmentOut(CamelModel):
@@ -54,21 +98,26 @@ class TimelineSegmentOut(CamelModel):
 
 class ReportOut(CamelModel):
     case_id: str
-    media_id: str
     status: str
     algorithms: list[AlgorithmResultOut]
     decision: DecisionOut
     timeline: list[TimelineSegmentOut] = Field(default_factory=list)
-    evidence_ids: list[str]
     confidence_note: str
     limitations: list[str]
     generated_at: datetime
+    # 新增字段全部可选：历史报告缺字段时按默认值降级
+    insight: InsightOut | None = None
+    heat_focus_level: str | None = None
+    consistency: dict | None = None
+    stability: dict | None = None
+    suggested_questions: list[str] = Field(default_factory=list)
+    fingerprint: FingerprintOut | None = None
+    technical: TechnicalOut | None = None
 
 
 class CaseDetailOut(CamelModel):
     case: CaseOut
     report: ReportOut | None = None
-    evidence_ids: list[str] = Field(default_factory=list)
 
 
 def case_to_out(case: Case) -> CaseOut:
@@ -97,14 +146,6 @@ def progress_event(
     if message:
         payload["message"] = message
     return payload
-
-
-def evidence_added_event(evidence_id: str, evidence_type: str) -> dict:
-    return {
-        "type": "evidence_added",
-        "evidenceId": evidence_id,
-        "evidenceType": evidence_type,
-    }
 
 
 def done_event(

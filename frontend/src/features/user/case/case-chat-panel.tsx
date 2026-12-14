@@ -17,7 +17,13 @@ import { useChatStream } from "@/features/user/chat/hooks/use-chat-stream";
 import { useConversationMessages } from "@/features/user/chat/hooks/use-conversations";
 
 /** 报告页追问面板：复用现有消息列表与流式能力，回答受 case 证据约束。 */
-export function CaseChatPanel({ conversationId }: { conversationId: string }) {
+export function CaseChatPanel({
+  conversationId,
+  suggestedQuestions = [],
+}: {
+  conversationId: string;
+  suggestedQuestions?: string[];
+}) {
   const [draft, setDraft] = useState("");
   const {
     messages,
@@ -65,19 +71,6 @@ export function CaseChatPanel({ conversationId }: { conversationId: string }) {
               <p className="text-sm leading-relaxed text-muted-foreground">
                 可以基于当前检测证据提问
               </p>
-              <div className="flex flex-wrap justify-center gap-2">
-                {["为什么判定为伪造？", "阈值怎么理解？"].map((question) => (
-                  <Button
-                    key={question}
-                    variant="outline"
-                    size="sm"
-                    onClick={() => void send(question)}
-                    disabled={generating}
-                  >
-                    {question}
-                  </Button>
-                ))}
-              </div>
             </div>
           ) : (
             <MessageList
@@ -92,6 +85,26 @@ export function CaseChatPanel({ conversationId }: { conversationId: string }) {
             />
           )}
         </div>
+        {suggestedQuestions.length > 0 && (
+          <div className="border-t border-border/70 px-4 py-3">
+            <p className="mb-2 text-[11px] text-muted-foreground">
+              你可以这样问
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {suggestedQuestions.map((question) => (
+                <Button
+                  key={question}
+                  variant="outline"
+                  size="sm"
+                  disabled={generating}
+                  onClick={() => void send(question)}
+                >
+                  {question}
+                </Button>
+              ))}
+            </div>
+          </div>
+        )}
         <Composer
           value={draft}
           onValueChange={setDraft}

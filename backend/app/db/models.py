@@ -291,7 +291,7 @@ class CaseTable(SQLModel, table=True):
         max_length=32,
         nullable=False,
     )
-    status: str = Field(default="registered", max_length=16, nullable=False)
+    status: str = Field(default="analyzing", max_length=16, nullable=False)
     focus_window: list | None = Field(default=None, nullable=True, sa_type=JSONB)
     mentioned_evidence: list = Field(
         default_factory=list, nullable=False, sa_type=JSONB
